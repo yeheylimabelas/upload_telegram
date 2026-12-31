@@ -96,24 +96,42 @@ public class TelegramSequentialUploader {
         Set<String> alreadySuccessFiles = loadSuccessFiles(uploadLogPath);
         ensureHeaderMessagesSent(apiClient, messageMediaLogPath, MEDIA_HEADER_LABEL, MESSAGE_MEDIA_LOG_FILE);
 
-        List<MediaItem> sortedFiles;
+        List<Path> candidateFiles;
         try (Stream<Path> stream = Files.walk(folderPath)) {
-            sortedFiles = stream
+            candidateFiles = stream
                     .filter(Files::isRegularFile)
                     .filter(p -> !MediaMetadataHelper.isInsideIgnoredFolder(p, folderPath))
                     .filter(p -> !isLogFile(p))
                     .filter(p -> !isInternalStateOrDotFile(p))
-                    .map(p -> new MediaItem(p, MediaMetadataHelper.extractCaptureInstant(p)))
-                    .sorted(Comparator.comparing(MediaItem::captureTime))
                     .toList();
         }
 
-        if (sortedFiles.isEmpty()) {
+        if (candidateFiles.isEmpty()) {
             System.out.println("Tidak ada file untuk dikirim.");
             return;
         }
 
-        uploadSequential(apiClient, "2", folderPath, sortedFiles, uploadLogPath, UPLOAD_LOG_MODE_2, alreadySuccessFiles, true);
+        int skippedAlready = 0;
+        List<Path> pendingFiles = new ArrayList<>();
+        for (Path p : candidateFiles) {
+            String logKey = buildLogKey(folderPath, p, "2");
+            String fileName = p.getFileName().toString();
+            if (alreadySuccessFiles.contains(logKey) || alreadySuccessFiles.contains(fileName)) {
+                skippedAlready++;
+            } else {
+                pendingFiles.add(p);
+            }
+        }
+        if (skippedAlready > 0) {
+            System.out.println("Skip " + skippedAlready + " file (sudah Berhasil di " + UPLOAD_LOG_MODE_2 + ").");
+        }
+
+        List<MediaItem> sortedFiles = pendingFiles.stream()
+                .map(p -> new MediaItem(p, MediaMetadataHelper.extractCaptureInstant(p)))
+                .sorted(Comparator.comparing(MediaItem::captureTime))
+                .toList();
+
+        uploadSequential(apiClient, "2", folderPath, sortedFiles, uploadLogPath, UPLOAD_LOG_MODE_2, alreadySuccessFiles, true, skippedAlready);
         System.out.println("Semua file selesai diupload berurutan.");
     }
 
@@ -155,23 +173,41 @@ public class TelegramSequentialUploader {
         Set<String> alreadySuccessFiles = loadSuccessFiles(uploadLogPath);
         ensureHeaderMessagesSent(apiClient, messageLogPath, hpLabel, MESSAGE_LOG_FILE);
 
-        List<MediaItem> sortedFiles;
+        List<Path> candidateFiles;
         try (Stream<Path> stream = Files.list(targetFolder)) {
-            sortedFiles = stream
+            candidateFiles = stream
                     .filter(Files::isRegularFile)
                     .filter(p -> !isLogFile(p))
+                    .filter(p -> !isInternalStateOrDotFile(p))
                     .filter(p -> !MediaMetadataHelper.isLargeOrMediumFile(p.getFileName().toString()))
-                    .map(p -> new MediaItem(p, MediaMetadataHelper.extractCaptureInstant(p)))
-                    .sorted(Comparator.comparing(MediaItem::captureTime))
                     .toList();
         }
 
-        if (sortedFiles.isEmpty()) {
+        if (candidateFiles.isEmpty()) {
             System.out.println("Tidak ada file langsung di dalam " + hpLabel + ".");
             return;
         }
 
-        uploadSequential(apiClient, "1", targetFolder, sortedFiles, uploadLogPath, UPLOAD_LOG_MODE_1, alreadySuccessFiles, false);
+        int skippedAlready = 0;
+        List<Path> pendingFiles = new ArrayList<>();
+        for (Path p : candidateFiles) {
+            String fileName = p.getFileName().toString();
+            if (alreadySuccessFiles.contains(fileName)) {
+                skippedAlready++;
+            } else {
+                pendingFiles.add(p);
+            }
+        }
+        if (skippedAlready > 0) {
+            System.out.println("Skip " + skippedAlready + " file di " + hpLabel + " (sudah Berhasil di " + UPLOAD_LOG_MODE_1 + ").");
+        }
+
+        List<MediaItem> sortedFiles = pendingFiles.stream()
+                .map(p -> new MediaItem(p, MediaMetadataHelper.extractCaptureInstant(p)))
+                .sorted(Comparator.comparing(MediaItem::captureTime))
+                .toList();
+
+        uploadSequential(apiClient, "1", targetFolder, sortedFiles, uploadLogPath, UPLOAD_LOG_MODE_1, alreadySuccessFiles, false, skippedAlready);
     }
 
     private static void uploadSequential(
@@ -182,11 +218,16 @@ public class TelegramSequentialUploader {
             Path uploadLogPath,
             String uploadLogFileName,
             Set<String> alreadySuccessFiles,
-            boolean includeCaption
+            boolean includeCaption,
+            int preSkippedCount
     ) throws Exception {
         Deque<MediaItem> queue = new ArrayDeque<>(sortedFiles);
         int totalCount = queue.size();
         int currentIndex = 0;
+        int uploadedNewCount = 0;
+        int skippedCount = preSkippedCount;
+        int autoResizedCount = 0;
+        int skippedEmptyCount = 0;
 
         while (!queue.isEmpty()) {
             currentIndex++;
@@ -198,7 +239,16 @@ public class TelegramSequentialUploader {
                 continue;
             }
 
+            long fileSizeBytes = Files.size(item.path());
+            if (fileSizeBytes == 0L) {
+                skippedEmptyCount++;
+                System.out.printf("[%d/%d] WARNING: Skip (file kosong 0 byte): %s%n",
+                        currentIndex, totalCount, logKey);
+                continue;
+            }
+
             if (alreadySuccessFiles.contains(logKey) || alreadySuccessFiles.contains(fileName)) {
+                skippedCount++;
                 System.out.printf("[%d/%d] Skip (sudah Berhasil di %s): %s%n",
                         currentIndex, totalCount, uploadLogFileName, logKey);
                 continue;
@@ -227,18 +277,23 @@ public class TelegramSequentialUploader {
             int attempt = 0;
             boolean handledByAutoResize = false;
 
+            String sizeLabel = formatBytes(fileSizeBytes);
             while (true) {
                 attempt++;
                 String uploadTs = nowFormatted();
-                System.out.printf("[%d/%d] Upload percobaan #%d (%s): %s%n",
-                        currentIndex, totalCount, attempt, item.captureTime(), fileName);
+                long startNs = System.nanoTime();
+                System.out.printf("[%d/%d] Upload percobaan #%d (%s, %s): %s%n",
+                        currentIndex, totalCount, attempt, sizeLabel, item.captureTime(), fileName);
 
                 try {
                     apiClient.sendSingleFile(mode, method, partName, item.path(), caption);
+                    double elapsedSec = (System.nanoTime() - startNs) / 1_000_000_000.0;
                     String responseTs = nowFormatted();
                     appendUploadLogRow(uploadLogPath, logKey, uploadTs, responseTs, "Berhasil");
                     alreadySuccessFiles.add(logKey);
-                    System.out.println("Berhasil terkirim: " + fileName);
+                    uploadedNewCount++;
+                    System.out.printf("Berhasil terkirim: %s (%s dalam %.1f detik)%n",
+                            fileName, sizeLabel, elapsedSec);
                     break;
                 } catch (Exception ex) {
                     String responseTs = nowFormatted();
@@ -264,6 +319,7 @@ public class TelegramSequentialUploader {
                                 System.out.println(" [RESIZE OK] Dibuat: " + resizedFile);
                                 queue.addFirst(new MediaItem(resizedFile, item.captureTime()));
                                 totalCount++;
+                                autoResizedCount++;
                             }
                             handledByAutoResize = true;
                             break;
@@ -284,6 +340,21 @@ public class TelegramSequentialUploader {
                 continue;
             }
         }
+
+        System.out.printf("Ringkasan Mode %s: Baru Terkirim=%d | Skip Log=%d | Auto-Resize=%d | Skip Kosong=%d%n",
+                mode, uploadedNewCount, skippedCount, autoResizedCount, skippedEmptyCount);
+    }
+
+    private static String formatBytes(long bytes) {
+        if (bytes < 1024L) {
+            return bytes + " B";
+        }
+        double kb = bytes / 1024.0;
+        if (kb < 1024.0) {
+            return String.format("%.1f KB", kb);
+        }
+        double mb = kb / 1024.0;
+        return String.format("%.2f MB", mb);
     }
 
     private static boolean isLogFile(Path file) {

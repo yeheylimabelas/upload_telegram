@@ -52,7 +52,7 @@ function Invoke-PlaySoundNonBlocking {
     }
 }
 
-function Play-SucceeddSound {
+function Play-SuccessSound {
     if (-not $global:PlaySucceeddSound) { return }
     $path = Resolve-SoundFile -CandidateRelativePaths @($global:SoundSucceedPath)
     if ($path) { Invoke-PlaySoundNonBlocking -SoundFullPath $path }
@@ -88,6 +88,15 @@ function Play-LetsGo {
     if (-not $global:PlayLetsGo) { return }
     $path = Resolve-SoundFile -CandidateRelativePaths @($global:SoundLetsGoPath)
     if ($path) { Invoke-PlaySoundNonBlocking -SoundFullPath $path }
+}
+
+function Invoke-BreakAudioAlert {
+    $nowUtc = [datetime]::UtcNow
+    $elapsed = ($nowUtc - $script:LastBreakSoundUtc).TotalSeconds
+    if ($elapsed -ge $global:RetrySoundCooldownSeconds) {
+        $script:LastBreakSoundUtc = $nowUtc
+        Play-BreakSound
+    }
 }
 
 function Invoke-RetryAudioAlert {

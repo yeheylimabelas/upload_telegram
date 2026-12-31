@@ -17,11 +17,14 @@ function Get-UniqueDestinationPath {
         [Parameter(Mandatory = $true)]
         [string]$TargetDir,
         [Parameter(Mandatory = $true)]
-        [string]$FileName
+        [string]$FileName,
+        [System.Collections.Generic.HashSet[string]]$ReservedPaths
     )
 
     $candidate = Join-Path -Path $TargetDir -ChildPath $FileName
-    if (-not (Test-Path -LiteralPath $candidate)) {
+    $isTaken = (Test-Path -LiteralPath $candidate) -or ($null -ne $ReservedPaths -and $ReservedPaths.Contains($candidate))
+    if (-not $isTaken) {
+        if ($null -ne $ReservedPaths) { [void]$ReservedPaths.Add($candidate) }
         return $candidate
     }
 
@@ -32,11 +35,45 @@ function Get-UniqueDestinationPath {
     while ($true) {
         $newName = "$baseName ($counter)$extension"
         $nextCandidate = Join-Path -Path $TargetDir -ChildPath $newName
-        if (-not (Test-Path -LiteralPath $nextCandidate)) {
+        $nextTaken = (Test-Path -LiteralPath $nextCandidate) -or ($null -ne $ReservedPaths -and $ReservedPaths.Contains($nextCandidate))
+        if (-not $nextTaken) {
+            if ($null -ne $ReservedPaths) { [void]$ReservedPaths.Add($nextCandidate) }
             return $nextCandidate
         }
         $counter++
     }
+}
+
+function Get-FilesSkippingDirs {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$RootDir,
+        [string[]]$SkipDirNamesLower = @()
+    )
+
+    $results = New-Object System.Collections.Generic.List[System.IO.FileInfo]
+    $queue = New-Object System.Collections.Generic.Queue[string]
+    $queue.Enqueue($RootDir)
+
+    while ($queue.Count -gt 0) {
+        $currentDir = $queue.Dequeue()
+        try {
+            $dirInfo = [System.IO.DirectoryInfo]::new($currentDir)
+            foreach ($file in $dirInfo.GetFiles()) {
+                $results.Add($file)
+            }
+            foreach ($subDir in $dirInfo.GetDirectories()) {
+                $subNameLower = $subDir.Name.Trim().ToLowerInvariant()
+                if ($SkipDirNamesLower -contains $subNameLower) {
+                    continue
+                }
+                $queue.Enqueue($subDir.FullName)
+            }
+        } catch {
+        }
+    }
+
+    return $results
 }
 
 function Ensure-Directory {
@@ -114,4 +151,33 @@ function Test-IsPermanentFileError {
         }
     }
     return $false
+}
+
+function Invoke-MoveItemWithRetry {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$SourcePath,
+        [Parameter(Mandatory = $true)]
+        [string]$DestinationPath,
+        [int]$MaxAttempts = 3,
+        [switch]$SkipSound
+    )
+
+    $lastErr = ""
+    for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+        try {
+            Move-Item -LiteralPath $SourcePath -Destination $DestinationPath -ErrorAction Stop
+            return [PSCustomObject]@{ Success = $true; ErrorMessage = "" }
+        } catch {
+            $lastErr = $_.Exception.Message
+            if (-not $SkipSound) { Invoke-BreakAudioAlert }
+            if (Test-IsPermanentFileError -ErrorRecord $_) {
+                break
+            }
+            if ($attempt -lt $MaxAttempts) {
+                Start-Sleep -Milliseconds (1000 * $attempt)
+            }
+        }
+    }
+    return [PSCustomObject]@{ Success = $false; ErrorMessage = $lastErr }
 }

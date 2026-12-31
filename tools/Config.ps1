@@ -1,7 +1,30 @@
-$script:WorkDir  = "D:\90124310\Documents\Solution\UploadTelegram"
+$script:WorkDir  = Split-Path -Path $PSScriptRoot -Parent
 $script:SrcDir   = Join-Path -Path $script:WorkDir -ChildPath "src"
 $script:BuildDir = Join-Path -Path $script:WorkDir -ChildPath "build"
 $script:EnvFile  = Join-Path -Path $script:WorkDir -ChildPath ".env"
+$script:LogDir   = Join-Path -Path $script:WorkDir -ChildPath ".logs"
+$script:SessionLogFile = $null
+$script:LogWriteWarningShown = $false
+
+# Konstanta Folder Perangkat & Staging
+$global:DeviceFolderNames = @("HP Ervin", "HP Novivi")
+$global:BigPhotoFolderMap = @{
+    "foto besar hp ervin"    = "HP Ervin"
+    "foto besar hp novivi"   = "HP Novivi"
+    "file dimensi hp ervin"  = "HP Ervin"
+    "file dimensi hp novivi" = "HP Novivi"
+}
+$global:StagingFolderNames = @(
+    "Convert",
+    "Heic",
+    "Heic to Jpg",
+    "Video Besar",
+    "Foto Besar HP Ervin",
+    "Foto Besar HP Novivi",
+    "File Dimensi HP Ervin",
+    "File Dimensi HP Novivi"
+)
+$global:IgnoredFolderNamesLower = @($global:StagingFolderNames | ForEach-Object { $_.ToLowerInvariant() })
 
 # Boolean Sound (ubah ke $true atau $false sesuai kebutuhan)
 $global:PlaySucceeddSound  = $true
@@ -17,8 +40,9 @@ $global:SoundCompletedPath = "sound\children-yey-sfx.mp3"
 $global:SoundRetryPath     = "sound\bf-retry-sfx.mp3"
 $global:SoundLetsGoPath    = "sound\csgo-okay-lets-go.mp3"
 
-# Jeda minimal (detik) agar suara retry tidak spam saat sinyal mati lama
+# Jeda minimal (detik) agar suara retry/error tidak spam
 $global:RetrySoundCooldownSeconds = 15
 
 $script:HadRetryFailureInSession = $false
 $script:LastRetrySoundUtc = [datetime]::MinValue
+$script:LastBreakSoundUtc = [datetime]::MinValue

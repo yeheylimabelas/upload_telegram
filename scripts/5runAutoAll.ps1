@@ -8,10 +8,6 @@ if (-not (Test-RequiredCommands -Commands @("java", "javac", "ffmpeg"))) {
     exit 1
 }
 
-if ($null -eq (Get-Command "exiftool" -ErrorAction SilentlyContinue)) {
-    Write-AppLog -Message "Catatan: 'exiftool' tidak ditemukan di PATH. Metadata EXIF penuh saat konversi/resize tidak disalin." -Level "WARNING"
-}
-
 Set-Location -LiteralPath $script:WorkDir
 
 $runStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
@@ -24,12 +20,19 @@ if ($null -eq $parentInput) {
 
 $minFreeBytes = 2GB
 foreach ($checkPath in @($script:WorkDir, $parentInput)) {
-    $driveLetter = (Split-Path -Path $checkPath -Qualifier).TrimEnd(':')
+    $qualifier = Split-Path -Path $checkPath -Qualifier -ErrorAction SilentlyContinue
+    if ([string]::IsNullOrWhiteSpace($qualifier)) {
+        continue
+    }
+    $driveLetter = $qualifier.TrimEnd(':')
+    if ([string]::IsNullOrWhiteSpace($driveLetter)) {
+        continue
+    }
     $driveInfo = Get-PSDrive -Name $driveLetter -ErrorAction SilentlyContinue
     if ($null -ne $driveInfo -and $driveInfo.Free -lt $minFreeBytes) {
         $freeGb = [Math]::Round($driveInfo.Free / 1GB, 2)
         Write-AppLog -Message "PERINGATAN: Sisa ruang di drive ${driveLetter}: tinggal $freeGb GB!" -Level "WARNING"
-        Play-BreakSound
+        Invoke-BreakAudioAlert
     }
 }
 
@@ -70,14 +73,15 @@ function Save-CompletedStage {
         try {
             [System.IO.File]::WriteAllText($tempFile, $payload, [System.Text.UTF8Encoding]::new($false))
             Move-Item -LiteralPath $tempFile -Destination $stateFile -Force -ErrorAction Stop
-            return
+            return $true
         } catch {
             Start-Sleep -Milliseconds (150 * $i)
         }
     }
 
     Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue
-    Write-AppLog -Message "Gagal menyimpan state tahap $StageNumber ke $stateFile (file terkunci)." -Level "WARNING"
+    Write-AppLog -Message "Gagal menyimpan state tahap $StageNumber ke $stateFile (file terkunci). Proses dihentikan." -Level "WARNING"
+    return $false
 }
 
 $convertScript = Join-Path -Path $PSScriptRoot -ChildPath "2runConvertHeicToJpg.ps1"
@@ -95,7 +99,7 @@ if ($completedStage -lt 0) {
             exit $LASTEXITCODE
         }
     }
-    Save-CompletedStage -StageNumber 0
+    if (-not (Save-CompletedStage -StageNumber 0)) { Play-BreakSound -WaitBeforeExit; exit 1 }
 } else {
     Write-AppLog -Message "Skip TAHAP 0 (sudah selesai di state)." -Level "INFO"
 }
@@ -108,7 +112,7 @@ if ($completedStage -lt 1) {
         Play-BreakSound -WaitBeforeExit
         exit 1
     }
-    Save-CompletedStage -StageNumber 1
+    if (-not (Save-CompletedStage -StageNumber 1)) { Play-BreakSound -WaitBeforeExit; exit 1 }
 } else {
     Write-AppLog -Message "Skip TAHAP 1 (sudah selesai di state)." -Level "INFO"
 }
@@ -122,7 +126,7 @@ if ($completedStage -lt 2) {
         Play-BreakSound -WaitBeforeExit
         exit $mode1Exit
     }
-    Save-CompletedStage -StageNumber 2
+    if (-not (Save-CompletedStage -StageNumber 2)) { Play-BreakSound -WaitBeforeExit; exit 1 }
 } else {
     Write-AppLog -Message "Skip TAHAP 2 (sudah selesai di state)." -Level "INFO"
 }
@@ -136,7 +140,7 @@ if ($completedStage -lt 3) {
         Play-BreakSound -WaitBeforeExit
         exit $LASTEXITCODE
     }
-    Save-CompletedStage -StageNumber 3
+    if (-not (Save-CompletedStage -StageNumber 3)) { Play-BreakSound -WaitBeforeExit; exit 1 }
 } else {
     Write-AppLog -Message "Skip TAHAP 3 (sudah selesai di state)." -Level "INFO"
 }
@@ -150,7 +154,7 @@ if ($completedStage -lt 4) {
         Play-BreakSound -WaitBeforeExit
         exit $mode2Exit
     }
-    Save-CompletedStage -StageNumber 4
+    if (-not (Save-CompletedStage -StageNumber 4)) { Play-BreakSound -WaitBeforeExit; exit 1 }
 } else {
     Write-AppLog -Message "Skip TAHAP 4 (sudah selesai di state)." -Level "INFO"
 }

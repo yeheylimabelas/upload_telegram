@@ -42,15 +42,34 @@ function Compile-TelegramUploaderJava {
 
     if (-not $Force) {
         $classFiles = @(Get-ChildItem -LiteralPath $script:BuildDir -Filter "*.class" -File -ErrorAction SilentlyContinue)
+        $libsDir = Join-Path -Path $script:WorkDir -ChildPath "libs"
+        $jarFiles = @(Get-ChildItem -LiteralPath $libsDir -Filter "*.jar" -File -ErrorAction SilentlyContinue)
         if ($classFiles.Count -gt 0) {
             $newestJava = ($javaFiles | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1).LastWriteTimeUtc
+            $newestJar = if ($jarFiles.Count -gt 0) {
+                ($jarFiles | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1).LastWriteTimeUtc
+            } else {
+                [datetime]::MinValue
+            }
+            $latestInput = if ($newestJar -gt $newestJava) { $newestJar } else { $newestJava }
             $oldestClass = ($classFiles | Sort-Object LastWriteTimeUtc | Select-Object -First 1).LastWriteTimeUtc
-            if ($oldestClass -ge $newestJava) {
-                Write-AppLog -Message "Skip compile Java (tidak ada perubahan di src\*.java)." -Level "INFO"
+            $allClassPresent = $true
+            foreach ($jf in $javaFiles) {
+                $expectedClass = Join-Path -Path $script:BuildDir -ChildPath ($jf.BaseName + ".class")
+                if (-not (Test-Path -LiteralPath $expectedClass -PathType Leaf)) {
+                    $allClassPresent = $false
+                    break
+                }
+            }
+            if ($allClassPresent -and $oldestClass -ge $latestInput) {
+                Write-AppLog -Message "Skip compile Java (tidak ada perubahan di src\*.java maupun libs\*.jar)." -Level "INFO"
                 return $true
             }
         }
     }
+
+    Get-ChildItem -LiteralPath $script:BuildDir -Filter "*.class" -File -ErrorAction SilentlyContinue |
+        Remove-Item -Force -ErrorAction SilentlyContinue
 
     $cpString = Get-JavaClasspath
     if ([string]::IsNullOrWhiteSpace($cpString)) {
@@ -116,11 +135,12 @@ function Invoke-TelegramUploaderJava {
         } else {
             Write-Host $logLine
         }
+        Write-SessionLogLine -FormattedLine $logLine
 
         if ($rawLine -match 'GAGAL_RETRY_TELEGRAM:') {
             Invoke-RetryAudioAlert
         } elseif ($rawLine -match 'Berhasil terkirim:' -or $rawLine -match '^Terkirim pesan ') {
-            Play-SucceeddSound
+            Play-SuccessSound
             if ($script:HadRetryFailureInSession) {
                 $script:HadRetryFailureInSession = $false
                 Play-LetsGo

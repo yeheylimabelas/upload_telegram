@@ -168,7 +168,7 @@ foreach ($album in $albumDirs) {
     Write-Host ""
     Write-Host "=== Memproses album: $($album.Name) ===" -ForegroundColor Cyan
 
-    $files = Get-ChildItem -LiteralPath $albumPath -Recurse -File -Force -ErrorAction SilentlyContinue
+    $files = Get-FilesSkippingDirs -RootDir $albumPath -SkipDirNamesLower $global:IgnoredFolderNamesLower
 
     foreach ($file in $files) {
         if (Test-HasHiddenOrSystemAttribute -Item $file) {
@@ -177,10 +177,6 @@ foreach ($album in $albumDirs) {
 
         $junkFiles = @("desktop.ini", "thumbs.db", ".ds_store")
         if ($junkFiles -contains $file.Name.ToLowerInvariant() -or $file.Extension -ieq ".tmp") {
-            continue
-        }
-
-        if (Test-IsIgnoredFolder -FileFullPath $file.FullName -AlbumFullPath $albumPath) {
             continue
         }
 
@@ -193,28 +189,14 @@ foreach ($album in $albumDirs) {
                 Ensure-Directory -DirPath $targetVideoDir
                 $destPath = Get-UniqueDestinationPath -TargetDir $targetVideoDir -FileName $file.Name
 
-            $movedOk = $false
-                $lastErr = ""
-                for ($attempt = 1; $attempt -le 3; $attempt++) {
-                    try {
-                        Move-Item -LiteralPath $file.FullName -Destination $destPath -ErrorAction Stop
-                        $movedVideos++
-                        $movedOk = $true
-                        Write-Host "  [VIDEO BESAR] $($file.Name) -> Video Besar\$(Split-Path -Leaf $destPath)" -ForegroundColor Green
-                        break
-                    } catch {
-                        $lastErr = $_.Exception.Message
-                        if (-not $SkipSound) { Play-BreakSound }
-                        if (Test-IsPermanentFileError -ErrorRecord $_) {
-                            break
-                        }
-                        Start-Sleep -Milliseconds (1000 * $attempt)
-                    }
-                }
-                if (-not $movedOk) {
+                $moveRes = Invoke-MoveItemWithRetry -SourcePath $file.FullName -DestinationPath $destPath -SkipSound:$SkipSound
+                if ($moveRes.Success) {
+                    $movedVideos++
+                    Write-AppLog -Message "[VIDEO BESAR] $($file.Name) -> Video Besar\$(Split-Path -Leaf $destPath)" -Level "INFO"
+                } else {
                     $failedMoves++
                     $failedMoveItems.Add($file.FullName)
-                    Write-Host "  [GAGAL PINDAH VIDEO] $($file.Name) -> $lastErr" -ForegroundColor Yellow
+                    Write-AppLog -Message "[GAGAL PINDAH VIDEO] $($file.Name) -> $($moveRes.ErrorMessage)" -Level "WARNING"
                 }
             }
         } elseif ($checkPhotos -and ($photoExtensions -contains $ext)) {
@@ -230,14 +212,14 @@ foreach ($album in $albumDirs) {
                 Ensure-Directory -DirPath $targetPhotoDir
                 $destPath = Get-UniqueDestinationPath -TargetDir $targetPhotoDir -FileName $file.Name
 
-                try {
-                    Move-Item -LiteralPath $file.FullName -Destination $destPath -ErrorAction Stop
+                $moveRes = Invoke-MoveItemWithRetry -SourcePath $file.FullName -DestinationPath $destPath -SkipSound:$SkipSound
+                if ($moveRes.Success) {
                     $movedPhotos++
-                    Write-Host "  [FOTO BESAR $hpLabel] $($file.Name) -> Foto Besar $hpLabel\$(Split-Path -Leaf $destPath)" -ForegroundColor Green
-                } catch {
+                    Write-AppLog -Message "[FOTO BESAR $hpLabel] $($file.Name) -> Foto Besar $hpLabel\$(Split-Path -Leaf $destPath)" -Level "INFO"
+                } else {
                     $failedMoves++
                     $failedMoveItems.Add($file.FullName)
-                    Write-Host "  [GAGAL PINDAH FOTO] $($file.Name) -> $($_.Exception.Message)" -ForegroundColor Yellow
+                    Write-AppLog -Message "[GAGAL PINDAH FOTO] $($file.Name) -> $($moveRes.ErrorMessage)" -Level "WARNING"
                 }
             }
         }
@@ -260,7 +242,7 @@ if ($failedMoveItems.Count -gt 0) {
 }
 
 if ($failedMoves -gt 0) {
-    if (-not $SkipSound) { Play-BreakSound }
+    if (-not $SkipSound) { Play-BreakSound -WaitBeforeExit }
     exit 1
 }
 

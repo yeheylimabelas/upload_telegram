@@ -118,26 +118,8 @@ public final class MediaResizeService {
             Files.deleteIfExists(candidateOut);
         }
 
-        tryCopyExiftoolIfAvailable(movedOriginalFile, finalOutFile);
         Files.setLastModifiedTime(finalOutFile, Files.getLastModifiedTime(movedOriginalFile));
 
         return finalOutFile;
-    }
-
-    private static void tryCopyExiftoolIfAvailable(Path source, Path target) {
-        try {
-            ProcessBuilder pb = new ProcessBuilder(
-                    "exiftool",
-                    "-overwrite_original",
-                    "-TagsFromFile",
-                    source.toAbsolutePath().toString(),
-                    "-All:All",
-                    target.toAbsolutePath().toString()
-            );
-            pb.redirectErrorStream(true);
-            Process p = pb.start();
-            p.waitFor();
-        } catch (Exception ignored) {
-        }
     }
 }
