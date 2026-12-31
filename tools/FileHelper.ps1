@@ -63,6 +63,10 @@ function Get-FilesSkippingDirs {
                 $results.Add($file)
             }
             foreach ($subDir in $dirInfo.GetDirectories()) {
+                if (($subDir.Attributes -band [System.IO.FileAttributes]::Hidden) -or
+                    ($subDir.Attributes -band [System.IO.FileAttributes]::System)) {
+                    continue
+                }
                 $subNameLower = $subDir.Name.Trim().ToLowerInvariant()
                 if ($SkipDirNamesLower -contains $subNameLower) {
                     continue
@@ -70,6 +74,7 @@ function Get-FilesSkippingDirs {
                 $queue.Enqueue($subDir.FullName)
             }
         } catch {
+            Write-AppLog -Message "Gagal membaca isi folder '$currentDir': $($_.Exception.Message)" -Level "WARNING"
         }
     }
 

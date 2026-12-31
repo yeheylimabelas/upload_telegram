@@ -31,8 +31,9 @@ foreach ($checkPath in @($script:WorkDir, $parentInput)) {
     $driveInfo = Get-PSDrive -Name $driveLetter -ErrorAction SilentlyContinue
     if ($null -ne $driveInfo -and $driveInfo.Free -lt $minFreeBytes) {
         $freeGb = [Math]::Round($driveInfo.Free / 1GB, 2)
-        Write-AppLog -Message "PERINGATAN: Sisa ruang di drive ${driveLetter}: tinggal $freeGb GB!" -Level "WARNING"
-        Invoke-BreakAudioAlert
+        Write-AppLog -Message "GAGAL: Sisa ruang di drive ${driveLetter}: tinggal $freeGb GB (< 2 GB batas aman). Proses dihentikan." -Level "WARNING"
+        Play-BreakSound -WaitBeforeExit
+        exit 1
     }
 }
 
@@ -43,11 +44,13 @@ Get-ChildItem -LiteralPath $stateRoot -Filter "progress_*.state" -File -ErrorAct
     Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-14) } |
     Remove-Item -Force -ErrorAction SilentlyContinue
 
-$stateHash = ([System.BitConverter]::ToString(
-    [System.Security.Cryptography.SHA256]::Create().ComputeHash(
-        [System.Text.Encoding]::UTF8.GetBytes($parentInput.ToLowerInvariant())
-    )
-)).Replace("-", "").Substring(0, 12)
+$sha = [System.Security.Cryptography.SHA256]::Create()
+try {
+    $hashBytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($parentInput.ToLowerInvariant()))
+    $stateHash = ([System.BitConverter]::ToString($hashBytes)).Replace("-", "").Substring(0, 12)
+} finally {
+    $sha.Dispose()
+}
 $stateFile = Join-Path -Path $stateRoot -ChildPath "progress_$stateHash.state"
 $completedStage = -1
 
@@ -184,12 +187,14 @@ Clear-EnvMessageThreadId
 $runStopwatch.Stop()
 $elapsedFormatted = "{0:hh\:mm\:ss} ({1:N1} menit)" -f $runStopwatch.Elapsed, $runStopwatch.Elapsed.TotalMinutes
 
-Write-Host ""
-Write-Host "=== Ringkasan Eksekusi 5runAutoAll ===" -ForegroundColor Cyan
-Write-Host "Folder target : $parentInput"
-Write-Host "Mulai         : $($runStartTime.ToString('yyyy-MM-dd HH:mm:ss'))"
-Write-Host "Total durasi  : $elapsedFormatted"
-Write-Host "Status akhir  : SUKSES (Tahap 0 sampai 5 selesai)"
+Write-AppLog -Message "=== Ringkasan Eksekusi 5runAutoAll ===" -Level "INFO"
+Write-AppLog -Message "Folder target : $parentInput" -Level "INFO"
+Write-AppLog -Message "Mulai         : $($runStartTime.ToString('yyyy-MM-dd HH:mm:ss'))" -Level "INFO"
+Write-AppLog -Message "Total durasi  : $elapsedFormatted" -Level "INFO"
+Write-AppLog -Message "Status akhir  : SUKSES (Tahap 0 sampai 5 selesai)" -Level "INFO"
+if (-not [string]::IsNullOrWhiteSpace($script:SessionLogFile)) {
+    Write-AppLog -Message "Log sesi      : $script:SessionLogFile" -Level "INFO"
+}
 
 Write-Host ""
 Write-Host "=== SEMUA TAHAP SELESAI ===" -ForegroundColor Green

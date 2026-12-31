@@ -51,9 +51,18 @@ function Format-SafeProcessArg {
 function Complete-HeicConversionTask {
     param([Parameter(Mandatory = $true)]$Task)
 
-    $Task.Process.WaitForExit()
+    $proc = $Task.Process
+    $stderrText = ""
+    $exitCode = -1
+    try {
+        $stderrText = $proc.StandardError.ReadToEnd()
+        $proc.WaitForExit()
+        $exitCode = $proc.ExitCode
+    } finally {
+        $proc.Dispose()
+    }
+
     $elapsedSec = [Math]::Round(([datetime]::UtcNow - $Task.StartedUtc).TotalSeconds, 1)
-    $exitCode = $Task.Process.ExitCode
     $file = $Task.File
     $outFile = $Task.OutFile
     $movedFile = $Task.MovedFile
@@ -85,7 +94,7 @@ function Complete-HeicConversionTask {
         $moveRes = Invoke-MoveItemWithRetry -SourcePath $file.FullName -DestinationPath $movedFile -SkipSound:$SkipSound
         if ($moveRes.Success) {
             $script:ok++
-            Play-SuccessSound
+            if (-not $SkipSound) { Play-SuccessSound }
             Write-AppLog -Message "[$($Task.Index)/$total] OK ($($elapsedSec)s): $relLabel -> Convert\$(Split-Path -Leaf $outFile)" -Level "INFO"
         } else {
             $script:moveFail++
@@ -96,7 +105,11 @@ function Complete-HeicConversionTask {
         $script:fail++
         $failedConvertFiles.Add($file.FullName)
         if (-not $SkipSound) { Invoke-BreakAudioAlert }
-        Write-AppLog -Message "[$($Task.Index)/$total] GAGAL KONVERSI / FILE KOSONG ($($elapsedSec)s): $relLabel" -Level "WARNING"
+        $errDetail = ($stderrText -split "\r?\n" | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Last 1)
+        if ([string]::IsNullOrWhiteSpace($errDetail)) {
+            $errDetail = "exit=$exitCode"
+        }
+        Write-AppLog -Message "[$($Task.Index)/$total] GAGAL KONVERSI / FILE KOSONG ($($elapsedSec)s): $relLabel ($errDetail)" -Level "WARNING"
     }
 }
 
@@ -130,7 +143,12 @@ foreach ($file in $files) {
         Complete-HeicConversionTask -Task $finished
     }
 
-    $argList = @(
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = "ffmpeg"
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardError = $true
+    $psi.Arguments = @(
         "-hide_banner",
         "-loglevel", "error",
         "-y",
@@ -138,8 +156,9 @@ foreach ($file in $files) {
         "-map_metadata", "0",
         "-q:v", "1",
         (Format-SafeProcessArg -Value $outFile)
-    )
-    $proc = Start-Process -FilePath "ffmpeg" -ArgumentList $argList -WindowStyle Hidden -PassThru
+    ) -join " "
+
+    $proc = [System.Diagnostics.Process]::Start($psi)
     $activeTasks.Add([PSCustomObject]@{
         Index             = $idx
         File              = $file
@@ -161,14 +180,14 @@ Write-AppLog -Message "Selesai konversi HEIC. Berhasil: $ok | Gagal konversi: $f
 if ($failedConvertFiles.Count -gt 0) {
     Write-AppLog -Message "Daftar file gagal konversi:" -Level "WARNING"
     foreach ($f in $failedConvertFiles) {
-        Write-Host "  - $f" -ForegroundColor Red
+        Write-AppLog -Message "  - $f" -Level "WARNING"
     }
 }
 
 if ($failedMoveFiles.Count -gt 0) {
     Write-AppLog -Message "Daftar file gagal pindah ke Heic:" -Level "WARNING"
     foreach ($f in $failedMoveFiles) {
-        Write-Host "  - $f" -ForegroundColor Yellow
+        Write-AppLog -Message "  - $f" -Level "WARNING"
     }
 }
 

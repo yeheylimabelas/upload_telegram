@@ -5,6 +5,7 @@ $script:EnvFile  = Join-Path -Path $script:WorkDir -ChildPath ".env"
 $script:LogDir   = Join-Path -Path $script:WorkDir -ChildPath ".logs"
 $script:SessionLogFile = $null
 $script:LogWriteWarningShown = $false
+$script:AudioWarningShown = $false
 
 # Konstanta Folder Perangkat & Staging
 $global:DeviceFolderNames = @("HP Ervin", "HP Novivi")
@@ -27,7 +28,7 @@ $global:StagingFolderNames = @(
 $global:IgnoredFolderNamesLower = @($global:StagingFolderNames | ForEach-Object { $_.ToLowerInvariant() })
 
 # Boolean Sound (ubah ke $true atau $false sesuai kebutuhan)
-$global:PlaySucceeddSound  = $true
+$global:PlaySuccessSound   = $true
 $global:PlayBreakSound     = $true
 $global:PlayCompletedSound = $true
 $global:PlayRetry          = $true

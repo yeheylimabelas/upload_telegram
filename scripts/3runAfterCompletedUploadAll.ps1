@@ -145,21 +145,28 @@ foreach ($bpDir in $bigPhotoDirs) {
     $hadMoveError = $false
 
     foreach ($fileItem in $itemsInside) {
-        try {
-            if (Test-IsLargeOrMediumFile -FileName $fileItem.Name) {
+        if (Test-IsLargeOrMediumFile -FileName $fileItem.Name) {
+            try {
                 Remove-Item -LiteralPath $fileItem.FullName -Force -ErrorAction Stop
                 $deletedResizedInStaging++
-                Write-Host " [HAPUS FILE RESIZE] $($fileItem.FullName)" -ForegroundColor DarkYellow
-            } else {
-                $destPath = Get-UniqueDestinationPath -TargetDir $targetHpDir -FileName $fileItem.Name
-                Move-Item -LiteralPath $fileItem.FullName -Destination $destPath -ErrorAction Stop
-                $movedBigPhotos++
-                Write-Host " [KEMBALI] $($fileItem.Name) -> $targetHpFolderName\$(Split-Path -Leaf $destPath)" -ForegroundColor Green
+                Write-AppLog -Message "[HAPUS FILE RESIZE] $($fileItem.FullName)" -Level "INFO"
+            } catch {
+                $failedBigPhotos++
+                $hadMoveError = $true
+                if (-not $SkipSound) { Invoke-BreakAudioAlert }
+                Write-AppLog -Message "[GAGAL HAPUS FILE RESIZE] $($fileItem.FullName) -> $($_.Exception.Message)" -Level "WARNING"
             }
-        } catch {
-            $failedBigPhotos++
-            $hadMoveError = $true
-            Write-Host " [GAGAL PROSES] $($fileItem.FullName) -> $($_.Exception.Message)" -ForegroundColor Yellow
+        } else {
+            $destPath = Get-UniqueDestinationPath -TargetDir $targetHpDir -FileName $fileItem.Name
+            $moveRes = Invoke-MoveItemWithRetry -SourcePath $fileItem.FullName -DestinationPath $destPath -SkipSound:$SkipSound
+            if ($moveRes.Success) {
+                $movedBigPhotos++
+                Write-AppLog -Message "[KEMBALI] $($fileItem.Name) -> $targetHpFolderName\$(Split-Path -Leaf $destPath)" -Level "INFO"
+            } else {
+                $failedBigPhotos++
+                $hadMoveError = $true
+                Write-AppLog -Message "[GAGAL PROSES] $($fileItem.FullName) -> $($moveRes.ErrorMessage)" -Level "WARNING"
+            }
         }
     }
 
@@ -183,53 +190,34 @@ Write-Host ""
 Write-Host "=== 5. Menghapus file berakhiran '(Large)' / '(Medium)' yang tersisa ===" -ForegroundColor Cyan
 $deletedResizedRemaining = 0
 $failedResizedRemaining = 0
-$skipScanDirs = @("video besar", "heic", "heic to jpg", "convert")
-$rootPrefix = $parentInput.TrimEnd('\', '/')
+$skipScanDirsLower = @("video besar", "heic", "heic to jpg", "convert")
 
-$rootWithSep = $parentInput.TrimEnd('\', '/') + '\'
-
-$allFiles = Get-ChildItem -LiteralPath $parentInput -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object {
-    $rel = if ($_.FullName.StartsWith($rootWithSep, [System.StringComparison]::OrdinalIgnoreCase)) {
-        $_.FullName.Substring($rootWithSep.Length)
-    } else {
-        $_.Name
-    }
-    $segs = $rel.Split([char[]]@('\', '/'), [System.StringSplitOptions]::RemoveEmptyEntries)
-    $inSkippedDir = $false
-    if ($segs.Count -gt 1) {
-        for ($i = 0; $i -lt ($segs.Count - 1); $i++) {
-            if ($skipScanDirs -contains $segs[$i].Trim().ToLowerInvariant()) {
-                $inSkippedDir = $true
-                break
-            }
-        }
-    }
-    (-not $inSkippedDir) -and (Test-IsLargeOrMediumFile -FileName $_.Name)
-}
+$allFiles = @(Get-FilesSkippingDirs -RootDir $parentInput -SkipDirNamesLower $skipScanDirsLower |
+    Where-Object { Test-IsLargeOrMediumFile -FileName $_.Name })
 
 foreach ($f in $allFiles) {
     try {
         Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop
         $deletedResizedRemaining++
-        Write-Host " [HAPUS FILE RESIZE] $($f.FullName)" -ForegroundColor Green
+        Write-AppLog -Message "[HAPUS FILE RESIZE] $($f.FullName)" -Level "INFO"
     } catch {
         $failedResizedRemaining++
-        Write-Host " [GAGAL HAPUS FILE RESIZE] $($f.FullName) -> $($_.Exception.Message)" -ForegroundColor Yellow
+        if (-not $SkipSound) { Invoke-BreakAudioAlert }
+        Write-AppLog -Message "[GAGAL HAPUS FILE RESIZE] $($f.FullName) -> $($_.Exception.Message)" -Level "WARNING"
     }
 }
 
 $totalDeletedResized = $deletedResizedInStaging + $deletedResizedRemaining
 $totalFailedResized = $failedBigPhotos + $failedResizedRemaining
 
-Write-Host ""
-Write-Host "=== Ringkasan Cleanup Selesai ===" -ForegroundColor Cyan
-Write-Host "File log dihapus               : $deletedLogs (Gagal: $failedLogs)"
-Write-Host "Folder Convert di-rename       : $renamedConvert (Gagal: $failedConvert)"
-Write-Host "Item keluar dari Heic          : $movedFromHeic (Gagal: $failedHeic)"
-Write-Host "Folder Heic dibersihkan        : $removedHeicDirs"
-Write-Host "Foto besar/dimensi dikembalikan: $movedBigPhotos (Gagal: $failedBigPhotos)"
-Write-Host "Folder Foto/Dimensi dihapus    : $removedBigPhotoDirs"
-Write-Host "File (Large)/(Medium) dihapus  : $totalDeletedResized (Gagal: $totalFailedResized)"
+Write-AppLog -Message "=== Ringkasan Cleanup Selesai ===" -Level "INFO"
+Write-AppLog -Message "File log dihapus               : $deletedLogs (Gagal: $failedLogs)" -Level "INFO"
+Write-AppLog -Message "Folder Convert di-rename       : $renamedConvert (Gagal: $failedConvert)" -Level "INFO"
+Write-AppLog -Message "Item keluar dari Heic          : $movedFromHeic (Gagal: $failedHeic)" -Level "INFO"
+Write-AppLog -Message "Folder Heic dibersihkan        : $removedHeicDirs" -Level "INFO"
+Write-AppLog -Message "Foto besar/dimensi dikembalikan: $movedBigPhotos (Gagal: $failedBigPhotos)" -Level "INFO"
+Write-AppLog -Message "Folder Foto/Dimensi dihapus    : $removedBigPhotoDirs" -Level "INFO"
+Write-AppLog -Message "File (Large)/(Medium) dihapus  : $totalDeletedResized (Gagal: $totalFailedResized)" -Level "INFO"
 
 $totalErrors = $failedLogs + $failedConvert + $failedHeic + $totalFailedResized
 if ($totalErrors -gt 0) {
