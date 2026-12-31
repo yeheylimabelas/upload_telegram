@@ -220,7 +220,7 @@ public class TelegramSequentialUploader {
                     partName = "photo";
                 }
                 if (includeCaption) {
-                    caption = fileName;
+                    caption = truncateCaption(fileName);
                 }
             }
 
@@ -377,11 +377,12 @@ public class TelegramSequentialUploader {
         List<String> lines = Files.readAllLines(logPath, StandardCharsets.UTF_8);
         for (String line : lines) {
             String trimmed = line.trim();
-            if (!trimmed.startsWith("|") || trimmed.startsWith("|Nama File|") || trimmed.startsWith("|---")) {
+            if (!trimmed.startsWith("|") || !trimmed.endsWith("|")
+                    || trimmed.startsWith("|Nama File|") || trimmed.startsWith("|---")) {
                 continue;
             }
             String[] cols = trimmed.split("\\|", -1);
-            if (cols.length >= 5) {
+            if (cols.length >= 6) {
                 String fileName = cols[1].trim();
                 String status = cols[4].trim();
                 if (status.equalsIgnoreCase("Berhasil") && !fileName.isEmpty()) {
@@ -409,6 +410,14 @@ public class TelegramSequentialUploader {
                 StandardOpenOption.WRITE,
                 StandardOpenOption.APPEND
         );
+    }
+
+    private static String truncateCaption(String text) {
+        if (text == null) {
+            return null;
+        }
+        int maxLen = 1024;
+        return text.length() <= maxLen ? text : text.substring(0, maxLen);
     }
 
     private static String buildLogKey(Path albumRootFolder, Path filePath, String mode) {

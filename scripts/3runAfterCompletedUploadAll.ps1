@@ -54,7 +54,12 @@ foreach ($convDir in $convertDirs) {
                 $uniqueDest = Get-UniqueDestinationPath -TargetDir $targetDir -FileName $child.Name
                 Move-Item -LiteralPath $child.FullName -Destination $uniqueDest -ErrorAction Stop
             }
-            Remove-Item -LiteralPath $convDir.FullName -Force -Recurse -ErrorAction Stop
+            $remainingChildren = @(Get-ChildItem -LiteralPath $convDir.FullName -Force -ErrorAction SilentlyContinue)
+            if ($remainingChildren.Count -eq 0) {
+                Remove-Item -LiteralPath $convDir.FullName -Force -ErrorAction Stop
+            } else {
+                throw "Folder Convert masih memiliki $($remainingChildren.Count) item tersisa."
+            }
         } else {
             Rename-Item -LiteralPath $convDir.FullName -NewName "Heic to Jpg" -ErrorAction Stop
         }
@@ -177,9 +182,14 @@ foreach ($bpDir in $bigPhotoDirs) {
 
     if (-not $hadMoveError) {
         try {
-            Remove-Item -LiteralPath $bpDir.FullName -Force -Recurse -ErrorAction Stop
-            $removedBigPhotoDirs++
-            Write-Host " [HAPUS FOLDER] $($bpDir.FullName)" -ForegroundColor Green
+            $remainingItems = @(Get-ChildItem -LiteralPath $bpDir.FullName -Recurse -File -Force -ErrorAction SilentlyContinue)
+            if ($remainingItems.Count -eq 0) {
+                Remove-Item -LiteralPath $bpDir.FullName -Force -Recurse -ErrorAction Stop
+                $removedBigPhotoDirs++
+                Write-Host " [HAPUS FOLDER] $($bpDir.FullName)" -ForegroundColor Green
+            } else {
+                Write-Host " [INFO] Folder masih memiliki $($remainingItems.Count) file, tidak dihapus: $($bpDir.FullName)" -ForegroundColor DarkYellow
+            }
         } catch {
             Write-Host " [INFO] Folder masih tersisa: $($bpDir.FullName)" -ForegroundColor DarkYellow
         }

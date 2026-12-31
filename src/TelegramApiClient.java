@@ -178,6 +178,7 @@ public final class TelegramApiClient {
         String probeUrl = "https://api.telegram.org/bot" + config.botToken() + "/getMe";
         long delayMs = INITIAL_RETRY_DELAY_MS;
         int probeAttempt = 0;
+        long downSinceMs = System.currentTimeMillis();
 
         while (true) {
             probeAttempt++;
@@ -190,16 +191,21 @@ public final class TelegramApiClient {
                         .build();
                 HttpResponse<Void> resp = httpClient.send(probe, HttpResponse.BodyHandlers.discarding());
                 if (resp.statusCode() > 0) {
+                    long downSec = Math.max(1L, (System.currentTimeMillis() - downSinceMs) / 1000L);
                     System.out.println("Sinyal kembali terhubung setelah " + probeAttempt
-                            + " cek koneksi. Melanjutkan upload...");
+                            + " cek koneksi (" + downSec + " detik). Melanjutkan upload...");
                     System.out.flush();
                     return;
                 }
             } catch (IOException e) {
                 resetHttpClient();
-                System.out.println("Sinyal masih belum stabil (cek #" + probeAttempt
-                        + "). Cek ulang dalam " + (delayMs / 1000L) + " detik...");
-                System.out.flush();
+                if (probeAttempt <= 3 || probeAttempt % 5 == 0) {
+                    long downSec = Math.max(1L, (System.currentTimeMillis() - downSinceMs) / 1000L);
+                    System.out.println("Sinyal masih belum stabil (cek #" + probeAttempt
+                            + ", terputus " + downSec + " detik). Cek ulang dalam "
+                            + (delayMs / 1000L) + " detik...");
+                    System.out.flush();
+                }
                 delayMs = nextBackoffMs(delayMs);
             }
         }

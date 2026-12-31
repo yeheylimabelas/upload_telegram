@@ -27,6 +27,10 @@ function Get-JavaClasspath {
 }
 
 function Compile-TelegramUploaderJava {
+    param(
+        [switch]$Force
+    )
+
     Set-Location -LiteralPath $script:WorkDir
     Ensure-Directory -DirPath $script:BuildDir
 
@@ -34,6 +38,18 @@ function Compile-TelegramUploaderJava {
     if ($javaFiles.Count -eq 0) {
         Write-Host "Tidak ada file .java di $script:SrcDir"
         return $false
+    }
+
+    if (-not $Force) {
+        $classFiles = @(Get-ChildItem -LiteralPath $script:BuildDir -Filter "*.class" -File -ErrorAction SilentlyContinue)
+        if ($classFiles.Count -gt 0) {
+            $newestJava = ($javaFiles | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1).LastWriteTimeUtc
+            $oldestClass = ($classFiles | Sort-Object LastWriteTimeUtc | Select-Object -First 1).LastWriteTimeUtc
+            if ($oldestClass -ge $newestJava) {
+                Write-AppLog -Message "Skip compile Java (tidak ada perubahan di src\*.java)." -Level "INFO"
+                return $true
+            }
+        }
     }
 
     $cpString = Get-JavaClasspath
