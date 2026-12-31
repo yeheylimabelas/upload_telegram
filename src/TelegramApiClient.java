@@ -40,7 +40,7 @@ public final class TelegramApiClient {
 
     private static HttpClient createHttpClient() {
         return HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(30))
+                .connectTimeout(Duration.ofSeconds(15))
                 .build();
     }
 

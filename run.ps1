@@ -20,14 +20,34 @@ if ([string]::IsNullOrWhiteSpace($Choice)) {
     foreach ($k in @("1", "2", "3", "4", "5")) {
         Write-Host ("  " + $menuMap[$k].Label)
     }
+    Write-Host "  6. Bersihkan .state & .logs"
     Write-Host ""
-    $Choice = (Read-Host "Pilih skrip (1-5)").Trim()
+    $Choice = (Read-Host "Pilih skrip (1-6)").Trim()
 } else {
     $Choice = $Choice.Trim()
 }
 
+if ($Choice -eq "6") {
+    $removedState = 0
+    $removedLogs = 0
+    $stateDir = Join-Path -Path $PSScriptRoot -ChildPath ".state"
+    $logDir = Join-Path -Path $PSScriptRoot -ChildPath ".logs"
+    if (Test-Path -LiteralPath $stateDir -PathType Container) {
+        $items = @(Get-ChildItem -LiteralPath $stateDir -File -ErrorAction SilentlyContinue)
+        $removedState = $items.Count
+        $items | Remove-Item -Force -ErrorAction SilentlyContinue
+    }
+    if (Test-Path -LiteralPath $logDir -PathType Container) {
+        $items = @(Get-ChildItem -LiteralPath $logDir -File -ErrorAction SilentlyContinue)
+        $removedLogs = $items.Count
+        $items | Remove-Item -Force -ErrorAction SilentlyContinue
+    }
+    Write-Host "Pembersihan selesai. State dihapus: $removedState | Log dihapus: $removedLogs" -ForegroundColor Green
+    exit 0
+}
+
 if (-not $menuMap.ContainsKey($Choice)) {
-    Write-Host "Pilihan tidak valid: '$Choice'. Masukkan angka 1 sampai 5." -ForegroundColor Red
+    Write-Host "Pilihan tidak valid: '$Choice'. Masukkan angka 1 sampai 6." -ForegroundColor Red
     exit 1
 }
 

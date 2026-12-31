@@ -100,6 +100,7 @@ if (Test-IsAlbumFolder -FolderPath $rootInput) {
 
 $movedPhotos = 0
 $movedVideos = 0
+$movedBytes = 0L
 $skippedUnclassifiedPhoto = 0
 $failedMoves = 0
 $failedMoveItems = New-Object System.Collections.Generic.List[string]
@@ -137,6 +138,7 @@ foreach ($album in $albumDirs) {
                 $moveRes = Invoke-MoveItemWithRetry -SourcePath $file.FullName -DestinationPath $destPath -SkipSound:$SkipSound
                 if ($moveRes.Success) {
                     $movedVideos++
+                    $movedBytes += $size
                     Write-AppLog -Message "[VIDEO BESAR] $($file.Name) -> Video Besar\$(Split-Path -Leaf $destPath)" -Level "INFO"
                 } else {
                     $failedMoves++
@@ -160,6 +162,7 @@ foreach ($album in $albumDirs) {
                 $moveRes = Invoke-MoveItemWithRetry -SourcePath $file.FullName -DestinationPath $destPath -SkipSound:$SkipSound
                 if ($moveRes.Success) {
                     $movedPhotos++
+                    $movedBytes += $size
                     Write-AppLog -Message "[FOTO BESAR $hpLabel] $($file.Name) -> Foto Besar $hpLabel\$(Split-Path -Leaf $destPath)" -Level "INFO"
                 } else {
                     $failedMoves++
@@ -171,9 +174,16 @@ foreach ($album in $albumDirs) {
     }
 }
 
+$totalSizeLabel = if ($movedBytes -ge 1GB) {
+    "{0:N2} GB" -f ($movedBytes / 1GB)
+} else {
+    "{0:N2} MB" -f ($movedBytes / 1MB)
+}
+
 Write-AppLog -Message "=== Ringkasan Splitter Selesai ===" -Level "INFO"
 Write-AppLog -Message "Foto besar dipindahkan : $movedPhotos" -Level "INFO"
 Write-AppLog -Message "Video besar dipindahkan: $movedVideos" -Level "INFO"
+Write-AppLog -Message "Total ukuran dipindah  : $totalSizeLabel" -Level "INFO"
 Write-AppLog -Message "Foto terlewat (non-HP) : $skippedUnclassifiedPhoto" -Level "INFO"
 Write-AppLog -Message "Gagal pindah           : $failedMoves" -Level "INFO"
 

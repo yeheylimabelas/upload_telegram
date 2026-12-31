@@ -4,34 +4,34 @@ Pipeline otomatisasi arsip & upload media ke Telegram (PowerShell + Java) dengan
 
 ## 🗂️ Struktur Folder
 
-| Path | Fungsi |
-| :--- | :--- |
-| `UploadTelegram/` | Root proyek: `run.ps1`, `.env`, `AGENTS.md`, `.gitignore` |
-| `scripts/` | `1runManualJava.ps1`–`5runAutoAll.ps1` & loader `Common.ps1` |
-| `tools/` | Helper PS: `Config.ps1`, `Sound.ps1`, `Logger.ps1`, `Env.ps1`, `FileHelper.ps1`, `JavaRunner.ps1` |
-| `src/` | Java: `TelegramSequentialUploader.java`, `UploadConfig.java`, `TelegramApiClient.java`, `MediaMetadataHelper.java`, `MediaResizeService.java` |
-| `build/` | Hasil `.class` (skip otomatis jika `src/*.java` tidak berubah) |
-| `.state/` | State `progress_<hash>.state` + tulis atomic `.tmp.$PID` (luput dari scan uploader) |
-| `.logs/` | Log sesi `session_*.log` (auto-bersih > 14 hari) |
-| `sound/` | `ding.mp3`, `fahhhh-loud.mp3`, `children-yey-sfx.mp3`, `bf-retry-sfx.mp3`, `csgo-okay-lets-go.mp3` |
-| `Convert/` & `Heic to Jpg/` | Staging hasil konversi `.heic` → `.jpg` lalu di-rename/digabung saat cleanup |
-| `Heic/` | Arsip `.heic` sementara sebelum dikembalikan ke folder induk |
-| `Video Besar/` | Video >= 48.5 MiB (aman dari overhead multipart 50 MiB) |
-| `Foto Besar HP Ervin/` & `Novivi/` | Foto >= 10 MiB / melebihi batas upload per perangkat |
-| `File Dimensi HP Ervin/` & `Novivi/` | File pemicu error dimensi saat auto-resize |
+| Path                                 | Fungsi                                                                                                                                        |
+| :----------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UploadTelegram/`                    | Root proyek: `run.ps1`, `.env`, `.env.example`, `AGENTS.md`, `clone-ToGDrive.ps1`, `.vscode/tasks.json`, `.gitignore`                         |
+| `scripts/`                           | `1runManualJava.ps1`–`5runAutoAll.ps1` & loader `Common.ps1`                                                                                  |
+| `tools/`                             | Helper PS: `Config.ps1`, `Sound.ps1`, `Logger.ps1`, `Env.ps1`, `Preflight.ps1`, `FileHelper.ps1`, `JavaRunner.ps1`                            |
+| `src/`                               | Java: `TelegramSequentialUploader.java`, `UploadConfig.java`, `TelegramApiClient.java`, `MediaMetadataHelper.java`, `MediaResizeService.java` |
+| `build/`                             | Hasil `.class` (skip otomatis jika hash `.src.hash` dari `src/*.java` & `libs/*.jar` cocok)                                                   |
+| `.state/`                            | State `progress_<hash>.state` + tulis atomic `.tmp.$PID` (luput dari scan uploader)                                                           |
+| `.logs/`                             | Log sesi `session_*.log` (rotasi maks 30 file atau 14 hari)                                                                                   |
+| `sound/`                             | `ding.mp3`, `fahhhh-loud.mp3`, `children-yey-sfx.mp3`, `bf-retry-sfx.mp3`, `csgo-okay-lets-go.mp3`                                            |
+| `Convert/` & `Heic to Jpg/`          | Staging hasil konversi `.heic` → `.jpg` lalu di-rename/digabung saat cleanup                                                                  |
+| `Heic/`                              | Arsip `.heic` sementara sebelum dikembalikan ke folder induk                                                                                  |
+| `Video Besar/`                       | Video >= 48.5 MiB (aman dari overhead multipart 50 MiB)                                                                                       |
+| `Foto Besar HP Ervin/` & `Novivi/`   | Foto >= 10 MiB / melebihi batas upload per perangkat                                                                                          |
+| `File Dimensi HP Ervin/` & `Novivi/` | File pemicu error dimensi saat auto-resize                                                                                                    |
 
 ## ⚙️ Komponen Utama
 
-| Komponen | Peran & Ringkasan |
-| :--- | :--- |
-| 🚀 `run.ps1` | Launcher `.\run.ps1` (menu 1–5) atau `.\run.ps1 5` (+ argumen tambahan) |
-| 📜 `scripts/Common.ps1` | Load modul `tools/` berurutan (wajib sebelum `Invoke-MoveItemWithRetry` / `Get-UniqueDestinationPath`) |
-| ▶️ `scripts/1runManualJava.ps1` | Validasi `.env`, compile, jalankan uploader manual (log + suara penuh) |
-| 🔄 `scripts/2runConvertHeicToJpg.ps1` | Cek `ffmpeg`, konversi `.heic` → `.jpg` paralel (maks 3 worker, nama unik, ukuran > 0 B), salin timestamp, retry pindah ke `Heic/`, rekap gagal, `exit 1` |
-| 🧹 `scripts/3runAfterCompletedUploadAll.ps1` | Hapus log, rename/gabung `Convert` → `Heic to Jpg` (verifikasi + nama unik), balikin `Heic/` & folder besar/dimensi (verifikasi kosong + retry), hapus `(Large)`/`(Medium)`, `exit 1` |
-| ✂️ `scripts/4runLargeFileSplitter.ps1` | Filter hidden/system & sampah OS (`desktop.ini`, `thumbs.db`, `.ds_store`, `*.tmp`), pisah video (>= 48.5 MiB) & foto (>= 10 MiB) dengan retry, rekap gagal, `exit 1` |
-| 🤖 `scripts/5runAutoAll.ps1` | Orkestrator Tahap 0–5: cek `.env`, dependensi (`java`, `javac`, `ffmpeg`), disk (>= 2 GB), bersih state > 14 hari, atomic `.state`, durasi total, hapus state legacy, reset `MESSAGE_THREAD_ID` (UTF-8 tanpa BOM) |
-| 🧩 `TelegramSequentialUploader.java` & `TelegramApiClient.java` | Skip metadata file `Berhasil` & file 0 B, kunci log relative-path Mode 2, potong caption 1024 char, log ukuran/durasi/ringkasan, streaming multipart, timeout dinamis, probe `getMe` + backoff, mask `BOT_TOKEN`, auto-resize multi-pass (`MediaResizeService.java` ≤ 10 MiB) |
+| Komponen                                                       | Peran & Ringkasan                                                                                                                                                                                                                                                                                                                                                                                                        |
+| :------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 🚀 `run.ps1`                                                    | Launcher `.\run.ps1` (menu 1–5, plus 6 bersihkan `.state` & `.logs`) atau `.\run.ps1 5` (+ argumen tambahan), tersedia di `.vscode/tasks.json`                                                                                                                                                                                                                                                                           |
+| 📜 `scripts/Common.ps1`                                         | Load modul `tools/` berurutan (wajib sebelum `Invoke-MoveItemWithRetry` / `Get-UniqueDestinationPath`)                                                                                                                                                                                                                                                                                                                   |
+| ▶️ `scripts/1runManualJava.ps1`                                 | Validasi `.env`, compile, jalankan uploader manual (log + suara penuh)                                                                                                                                                                                                                                                                                                                                                   |
+| 🔄 `scripts/2runConvertHeicToJpg.ps1`                           | Cek `ffmpeg`, konversi `.heic` → `.jpg` paralel dinamis sesuai core CPU (nama unik, ukuran > 0 B), salin timestamp, retry pindah + verifikasi ukuran ke `Heic/`, rekap gagal, `exit 1`                                                                                                                                                                                                                                   |
+| 🧹 `scripts/3runAfterCompletedUploadAll.ps1`                    | Hapus log, rename/gabung `Convert` → `Heic to Jpg` (verifikasi + nama unik), balikin `Heic/` & folder besar/dimensi (verifikasi kosong + retry), hapus `(Large)`/`(Medium)`, `exit 1`                                                                                                                                                                                                                                    |
+| ✂️ `scripts/4runLargeFileSplitter.ps1`                          | Filter hidden/system & sampah OS (`desktop.ini`, `thumbs.db`, `.ds_store`, `*.tmp`), pisah video (>= 48.5 MiB) & foto (>= 10 MiB) dengan retry + verifikasi ukuran, rekap jumlah & total MB/GB, `exit 1`                                                                                                                                                                                                                 |
+| 🤖 `scripts/5runAutoAll.ps1`                                    | Orkestrator Tahap 0–5: cek `.env`, `Preflight.ps1` (`java`, `javac`, `ffmpeg`, disk ≥ 2 GB fail-fast), bersih state > 14 hari, atomic `.state`, durasi total, hapus state legacy, reset `MESSAGE_THREAD_ID` (UTF-8 tanpa BOM)                                                                                                                                                                                            |
+| 🧩 `TelegramSequentialUploader.java` & `TelegramApiClient.java` | Skip metadata file `Berhasil` & non-EXIF, `parallelStream` sorting, skip file 0 B, `DEVICE_FOLDERS` dinamis, kunci log relative-path Mode 2, potong caption 1024 char, jeda adaptif 350 ms, shutdown hook `Ctrl+C`, log ukuran/durasi/total GB/MB, streaming multipart, timeout dinamis, `connectTimeout` 15 dtk, probe `getMe` + backoff, mask `BOT_TOKEN`, auto-resize multi-pass (`MediaResizeService.java` ≤ 10 MiB) |
 
 ## 🔀 Alur Kerja (`.\run.ps1 5`)
 

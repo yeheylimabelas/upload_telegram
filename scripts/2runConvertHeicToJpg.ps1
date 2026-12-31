@@ -1,7 +1,7 @@
 param(
     [string]$ParentFolder,
     [switch]$SkipSound,
-    [int]$MaxParallel = 3
+    [int]$MaxParallel = 0
 )
 
 . (Join-Path -Path $PSScriptRoot -ChildPath "Common.ps1")
@@ -27,7 +27,7 @@ if ($files.Count -eq 0) {
     exit 0
 }
 
-if ($MaxParallel -lt 1) { $MaxParallel = 1 }
+if ($MaxParallel -lt 1) { $MaxParallel = $global:DefaultHeicMaxParallel }
 $total = $files.Count
 $ok = 0
 $fail = 0

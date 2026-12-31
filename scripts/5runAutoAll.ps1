@@ -18,23 +18,9 @@ if ($null -eq $parentInput) {
     exit 1
 }
 
-$minFreeBytes = 2GB
-foreach ($checkPath in @($script:WorkDir, $parentInput)) {
-    $qualifier = Split-Path -Path $checkPath -Qualifier -ErrorAction SilentlyContinue
-    if ([string]::IsNullOrWhiteSpace($qualifier)) {
-        continue
-    }
-    $driveLetter = $qualifier.TrimEnd(':')
-    if ([string]::IsNullOrWhiteSpace($driveLetter)) {
-        continue
-    }
-    $driveInfo = Get-PSDrive -Name $driveLetter -ErrorAction SilentlyContinue
-    if ($null -ne $driveInfo -and $driveInfo.Free -lt $minFreeBytes) {
-        $freeGb = [Math]::Round($driveInfo.Free / 1GB, 2)
-        Write-AppLog -Message "GAGAL: Sisa ruang di drive ${driveLetter}: tinggal $freeGb GB (< 2 GB batas aman). Proses dihentikan." -Level "WARNING"
-        Play-BreakSound -WaitBeforeExit
-        exit 1
-    }
+if (-not (Assert-MinimumFreeDiskSpace -TargetPaths @($script:WorkDir, $parentInput))) {
+    Play-BreakSound -WaitBeforeExit
+    exit 1
 }
 
 $stateRoot = Join-Path -Path $script:WorkDir -ChildPath ".state"

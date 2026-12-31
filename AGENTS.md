@@ -11,21 +11,28 @@ PERAN & KONTEKS
 1. STRUKTUR FOLDER & FUNGSI MODUL
 --------------------------------------------------------------------
 [ROOT] UploadTelegram/
-  - 1runManualJava.ps1             : Validasi .env, compile Java, dan jalankan mode manual interaktif.
-  - 2runConvertHeicToJpg.ps1        : Cek ffmpeg dan exiftool di awal, konversi .heic ke .jpg, pindahkan .heic ke Heic/.
-  - 3runAfterCompletedUploadAll.ps1 : Bersihkan log dan file sementara, rename/gabung Convert ke Heic to Jpg, kembalikan file.
-  - 4runLargeFileSplitter.ps1      : Filter file sampah OS dan atribut hidden/system, pisahkan video besar (>= 50 MiB).
-  - 5runAutoAll.ps1               : Orkestrator utama Tahap 0 sampai finalisasi, cek disk, kelola state, fail-fast.
-  - Common.ps1                     : Entry point helper pusat, memuat seluruh modul di tools/.
+  - run.ps1                        : Entry-point launcher menu (1-5) dan pembersihan .state/.logs (6).
   - .env                           : Konfigurasi rahasia/runtime (BOT_TOKEN, CHAT_ID, MESSAGE_THREAD_ID).
+  - .env.example                   : Template kosong .env untuk setup setelah clone di PC lain.
+  - clone-ToGDrive.ps1             : Utilitas salin proyek (portabel relatif terhadap $PSScriptRoot).
+  - .vscode/tasks.json             : Shortcut task VS Code untuk menjalankan run.ps1 (1-5).
+
+[SCRIPTS] scripts/
+  - Common.ps1                     : Entry point helper pusat, memuat seluruh modul di tools/.
+  - 1runManualJava.ps1             : Validasi .env, compile Java, dan jalankan mode manual interaktif.
+  - 2runConvertHeicToJpg.ps1        : Cek ffmpeg, konversi paralel .heic ke .jpg, pindahkan .heic ke Heic/.
+  - 3runAfterCompletedUploadAll.ps1 : Bersihkan log dan file sementara, rename/gabung Convert ke Heic to Jpg, kembalikan file.
+  - 4runLargeFileSplitter.ps1      : Filter file sampah OS dan atribut hidden/system, pisahkan video besar (>= 48.5 MiB).
+  - 5runAutoAll.ps1               : Orkestrator utama Tahap 0 sampai finalisasi, cek disk, kelola state, fail-fast.
 
 [TOOLS] tools/
-  - Config.ps1                     : Konstanta folder staging, perangkat, batas ukuran, dan flag global.
-  - Sound.ps1                      : Pemutar audio non-blocking berbasis MediaPlayer di memori sesi.
-  - Logger.ps1                     : Format log konsol, masking token, dan penulisan file log sesi.
-  - Env.ps1                        : Import dan validasi wajib .env ke proses.
-  - FileHelper.ps1                 : Nama unik tujuan, scan skip folder, retry pindah file, Test-IsPermanentFileError.
-  - JavaRunner.ps1                 : Compile UTF-8 tanpa BOM, classpath dinamis, eksekusi Java.
+  - Config.ps1                     : Path dinamis ($PSScriptRoot), konstanta folder staging, perangkat, batas ukuran, dan flag suara.
+  - Sound.ps1                      : Pemutar audio non-blocking berbasis MediaPlayer di memori sesi + cooldown.
+  - Logger.ps1                     : Format log konsol, masking token, rotasi & penulisan file log sesi (.logs/).
+  - Env.ps1                        : Import dan validasi wajib (format + isi) .env ke proses.
+  - Preflight.ps1                  : Cek dependensi wajib (java, javac, ffmpeg) dan sisa ruang disk (>= 2 GB).
+  - FileHelper.ps1                 : Nama unik tujuan, scan skip folder & hidden/system, retry pindah + verifikasi ukuran, Test-IsPermanentFileError.
+  - JavaRunner.ps1                 : Compile UTF-8 tanpa BOM berbasis hash (.src.hash), classpath dinamis, eksekusi Java.
 
 [SRC] src/
   - UploadConfig.java              : Konfigurasi dan parsing parameter upload Telegram.
@@ -49,7 +56,7 @@ PERAN & KONTEKS
 [TAHAP 1 - SISIR VIDEO BESAR]
   - Dipicu 5runAutoAll.ps1 via 4runLargeFileSplitter.ps1 -OnlyVideo -SkipSound.
   - Abaikan atribut hidden/system dan sampah OS (thumbs.db, desktop.ini, .ds_store, *.tmp).
-  - Folder ditambah: Video Besar/ (isi video >= 50 MiB dipindah dengan nama unik).
+  - Folder ditambah: Video Besar/ (isi video >= 48.5 MiB dipindah dengan nama unik).
 
 [TAHAP 2 - KOMPILASI JAVA]
   - Compile src/ ke build/ lewat Compile-TelegramUploaderJava (UTF-8 tanpa BOM, classpath dinamis).
@@ -60,13 +67,13 @@ PERAN & KONTEKS
   - File ditambah: upload_log.md / upload_log_2.md.
 
 [TAHAP 4 - KONVERSI HEIC]
-  - Dipicu via 2runConvertHeicToJpg.ps1 -SkipSound (cek ffmpeg dan exiftool di awal).
-  - Konversi .heic ke .jpg (validasi ukuran > 0 byte), salin metadata dan timestamp.
-  - Folder ditambah: Convert/ (hasil .jpg) dan Heic/ (arsip .heic dengan retry + Test-IsPermanentFileError).
+  - Dipicu via 2runConvertHeicToJpg.ps1 -SkipSound (cek ffmpeg di awal).
+  - Konversi paralel .heic ke .jpg (validasi ukuran > 0 byte), salin metadata (-map_metadata 0) dan timestamp.
+  - Folder ditambah: Convert/ (hasil .jpg) dan Heic/ (arsip .heic dengan retry + verifikasi ukuran + Test-IsPermanentFileError).
   - Keluar dengan exit 1 bila masih ada gagal.
 
 [TAHAP 5 - UPLOAD MODE 2]
-  - Kirim foto/video berurutan ke thread Telegram; auto-resize bila terkena batas.
+  - Kirim foto/video berurutan ke thread Telegram; auto-resize multi-pass bila terkena batas.
   - Folder ditambah (jika kena limit): Foto Besar HP Ervin/, Foto Besar HP Novivi/, File Dimensi HP Ervin/, File Dimensi HP Novivi/.
 
 [TAHAP 6 - CLEANUP & FINALISASI]
@@ -82,7 +89,7 @@ PERAN & KONTEKS
 --------------------------------------------------------------------
 - Log: Format-ConsoleLogLine, Write-AppLog, Format-JavaStreamLine dengan timestamp lokal + offset zona waktu dan masking token.
 - Suara (flag boolean di Common.ps1, non-blocking MediaPlayer):
-  * Play-SuccessSound / PlaySucceeddSound : sound\ding.mp3
+  * Play-SuccessSound                 : sound\ding.mp3
   * Play-BreakSound                   : sound\fahhhh-loud.mp3
   * Play-CompletedSound               : sound\akh.mp3 (fallback sound\ack.mp3)
   * Play-Retry                        : sound\bf-retry-sfx.mp3

@@ -164,14 +164,30 @@ function Invoke-MoveItemWithRetry {
         [string]$SourcePath,
         [Parameter(Mandatory = $true)]
         [string]$DestinationPath,
-        [int]$MaxAttempts = 3,
+        [int]$MaxAttempts = $global:MaxFileMoveRetry,
         [switch]$SkipSound
     )
+
+    $expectedSize = -1L
+    try {
+        $srcItem = Get-Item -LiteralPath $SourcePath -ErrorAction Stop
+        if (-not $srcItem.PSIsContainer) {
+            $expectedSize = [long]$srcItem.Length
+        }
+    } catch {
+        return [PSCustomObject]@{ Success = $false; ErrorMessage = $_.Exception.Message }
+    }
 
     $lastErr = ""
     for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
         try {
             Move-Item -LiteralPath $SourcePath -Destination $DestinationPath -ErrorAction Stop
+            if ($expectedSize -ge 0L) {
+                $destItem = Get-Item -LiteralPath $DestinationPath -ErrorAction Stop
+                if ([long]$destItem.Length -ne $expectedSize) {
+                    throw "Ukuran file tujuan ($([long]$destItem.Length)) tidak cocok dengan sumber ($expectedSize)."
+                }
+            }
             return [PSCustomObject]@{ Success = $true; ErrorMessage = "" }
         } catch {
             $lastErr = $_.Exception.Message

@@ -8,11 +8,18 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
 public final class MediaMetadataHelper {
+
+    private static final Set<String> METADATA_CAPABLE_EXTENSIONS = Set.of(
+            ".jpg", ".jpeg", ".heic", ".heif", ".webp", ".tif", ".tiff",
+            ".mp4", ".mov", ".m4v", ".3gp", ".avi", ".mkv", ".webm"
+    );
 
     private static final Set<String> IGNORED_FOLDER_NAMES = Set.of(
             "foto besar hp ervin",
@@ -28,8 +35,13 @@ public final class MediaMetadataHelper {
     }
 
     public static Instant extractCaptureInstant(Path file) {
-        try {
-            Metadata metadata = ImageMetadataReader.readMetadata(file.toFile());
+        String nameLower = file.getFileName().toString().toLowerCase(Locale.ROOT);
+        int dotIdx = nameLower.lastIndexOf('.');
+        String ext = (dotIdx > 0) ? nameLower.substring(dotIdx) : "";
+
+        if (METADATA_CAPABLE_EXTENSIONS.contains(ext)) {
+            try {
+                Metadata metadata = ImageMetadataReader.readMetadata(file.toFile());
 
             ExifSubIFDDirectory exif = metadata.getFirstDirectoryOfType(ExifSubIFDDirectory.class);
             if (exif != null && exif.getDateOriginal() != null) {
@@ -56,8 +68,9 @@ public final class MediaMetadataHelper {
                         }
                     }
                 }
+                }
+            } catch (Exception ignored) {
             }
-        } catch (Exception ignored) {
         }
 
         try {
@@ -94,16 +107,32 @@ public final class MediaMetadataHelper {
         return false;
     }
 
+    public static List<String> getConfiguredDeviceFolders() {
+        String raw = System.getenv("DEVICE_FOLDERS");
+        if (raw == null || raw.isBlank()) {
+            return List.of("HP Ervin", "HP Novivi");
+        }
+        List<String> list = new ArrayList<>();
+        for (String part : raw.split(";")) {
+            String trimmed = part.trim();
+            if (!trimmed.isEmpty()) {
+                list.add(trimmed);
+            }
+        }
+        return list.isEmpty() ? List.of("HP Ervin", "HP Novivi") : list;
+    }
+
     public static String resolveHpFolderName(Path sourceFile, Path albumRootFolder) {
+        List<String> devices = getConfiguredDeviceFolders();
         try {
             Path relative = albumRootFolder.relativize(sourceFile);
             for (Path part : relative) {
                 String lower = part.toString().trim().toLowerCase(Locale.ROOT);
-                if (lower.equals("hp ervin") || lower.endsWith("hp ervin")) {
-                    return "HP Ervin";
-                }
-                if (lower.equals("hp novivi") || lower.endsWith("hp novivi")) {
-                    return "HP Novivi";
+                for (String dev : devices) {
+                    String devLower = dev.toLowerCase(Locale.ROOT);
+                    if (lower.equals(devLower) || lower.endsWith(devLower)) {
+                        return dev;
+                    }
                 }
             }
         } catch (IllegalArgumentException ignored) {
