@@ -1,0 +1,41 @@
+# Credentials & environment
+.env
+.env.*
+!.env.example
+
+# Runtime state & logs
+.state/
+*.state
+.upload_progress.state
+*.log
+upload_log.md
+upload_log_2.md
+message_file.md
+message_media.md
+
+# Java build & IDE artifacts
+build/
+out/
+target/
+*.class
+*.jar
+*.iml
+.classpath
+.project
+.settings/
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS metadata & junk files
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+.DS_Store
+$RECYCLE.BIN/
+System Volume Information/
+
+# Audio cues (optional, keep if tracked in repo)
+*.mp3
