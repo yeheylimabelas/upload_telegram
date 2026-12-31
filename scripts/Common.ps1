@@ -1,4 +1,5 @@
-$toolsDir = Join-Path -Path $PSScriptRoot -ChildPath "tools"
+$projectRoot = Split-Path -Path $PSScriptRoot -Parent
+$toolsDir = Join-Path -Path $projectRoot -ChildPath "tools"
 $toolModules = @(
     "Config.ps1",
     "Sound.ps1",

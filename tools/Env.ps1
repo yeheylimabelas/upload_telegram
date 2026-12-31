@@ -31,20 +31,32 @@ function Import-DotEnvToProcess {
 
     $botToken = [System.Environment]::GetEnvironmentVariable("BOT_TOKEN", "Process")
     if ([string]::IsNullOrWhiteSpace($botToken)) {
-        Play-BreakSound
+        Play-BreakSound -WaitBeforeExit
         throw "BOT_TOKEN kosong. Wajib isi."
+    }
+    if ($botToken.Trim() -notmatch '^\d+:[A-Za-z0-9_-]+$') {
+        Play-BreakSound -WaitBeforeExit
+        throw "Format BOT_TOKEN di .env tidak valid (harus <angka>:<token>)."
     }
 
     $chatId = [System.Environment]::GetEnvironmentVariable("CHAT_ID", "Process")
     if ([string]::IsNullOrWhiteSpace($chatId)) {
-        Play-BreakSound
+        Play-BreakSound -WaitBeforeExit
         throw "CHAT_ID kosong. Wajib isi."
+    }
+    if ($chatId.Trim() -notmatch '^-?\d+$') {
+        Play-BreakSound -WaitBeforeExit
+        throw "Format CHAT_ID di .env tidak valid (harus angka, boleh diawali '-')."
     }
 
     $threadId = [System.Environment]::GetEnvironmentVariable("MESSAGE_THREAD_ID", "Process")
     if ([string]::IsNullOrWhiteSpace($threadId)) {
-        Play-BreakSound
+        Play-BreakSound -WaitBeforeExit
         throw "MESSAGE_THREAD_ID kosong. Wajib isi."
+    }
+    if ($threadId.Trim() -notmatch '^\d+$') {
+        Play-BreakSound -WaitBeforeExit
+        throw "Format MESSAGE_THREAD_ID di .env tidak valid (harus angka)."
     }
 }
 

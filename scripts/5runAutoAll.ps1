@@ -8,6 +8,10 @@ if (-not (Test-RequiredCommands -Commands @("java", "javac", "ffmpeg"))) {
     exit 1
 }
 
+if ($null -eq (Get-Command "exiftool" -ErrorAction SilentlyContinue)) {
+    Write-AppLog -Message "Catatan: 'exiftool' tidak ditemukan di PATH. Metadata EXIF penuh saat konversi/resize tidak disalin." -Level "WARNING"
+}
+
 Set-Location -LiteralPath $script:WorkDir
 
 $runStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
