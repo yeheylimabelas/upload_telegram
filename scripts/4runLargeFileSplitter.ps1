@@ -10,15 +10,7 @@ param(
 function Test-IsAlbumFolder {
     param([string]$FolderPath)
 
-    $albumMarkers = @(
-        "hp ervin",
-        "hp novivi",
-        "video besar",
-        "foto besar hp ervin",
-        "foto besar hp novivi",
-        "file dimensi hp ervin",
-        "file dimensi hp novivi"
-    )
+    $albumMarkers = @($global:DeviceFolderNames + $global:StagingFolderNames | ForEach-Object { $_.ToLowerInvariant() })
 
     $subDirs = Get-ChildItem -LiteralPath $FolderPath -Directory -Force -ErrorAction SilentlyContinue
     foreach ($d in $subDirs) {
@@ -41,14 +33,16 @@ function Get-HpSourceLabel {
         $segments = $rel.Split([char[]]@('\', '/'), [System.StringSplitOptions]::RemoveEmptyEntries)
         foreach ($seg in $segments) {
             $lower = $seg.Trim().ToLowerInvariant()
-            if ($lower -eq "hp ervin") { return "HP Ervin" }
-            if ($lower -eq "hp novivi") { return "HP Novivi" }
+            foreach ($devName in $global:DeviceFolderNames) {
+                if ($lower -eq $devName.ToLowerInvariant()) { return $devName }
+            }
         }
     }
 
     $albumLeafLower = (Split-Path -Path $AlbumFullPath -Leaf).Trim().ToLowerInvariant()
-    if ($albumLeafLower -eq "hp ervin") { return "HP Ervin" }
-    if ($albumLeafLower -eq "hp novivi") { return "HP Novivi" }
+    foreach ($devName in $global:DeviceFolderNames) {
+        if ($albumLeafLower -eq $devName.ToLowerInvariant()) { return $devName }
+    }
 
     return $null
 }
@@ -64,55 +58,6 @@ function Test-HasHiddenOrSystemAttribute {
 
     $hiddenOrSystem = [System.IO.FileAttributes]::Hidden -bor [System.IO.FileAttributes]::System
     return (($Item.Attributes -band $hiddenOrSystem) -ne 0)
-}
-
-function Test-IsIgnoredFolder {
-    param(
-        [string]$FileFullPath,
-        [string]$AlbumFullPath
-    )
-
-    $ignoredNames = @(
-        "video besar",
-        "foto besar hp ervin",
-        "foto besar hp novivi",
-        "file dimensi hp ervin",
-        "file dimensi hp novivi",
-        "convert",
-        "heic",
-        "heic to jpg",
-        '$recycle.bin',
-        "system volume information"
-    )
-
-    $rootWithSep = $AlbumFullPath.TrimEnd('\', '/') + '\'
-    if (-not $FileFullPath.StartsWith($rootWithSep, [System.StringComparison]::OrdinalIgnoreCase)) {
-        return $false
-    }
-
-    $rel = $FileFullPath.Substring($rootWithSep.Length)
-    $segments = $rel.Split([char[]]@('\', '/'), [System.StringSplitOptions]::RemoveEmptyEntries)
-
-    if ($segments.Count -le 1) {
-        return $false
-    }
-
-    for ($i = 0; $i -lt ($segments.Count - 1); $i++) {
-        $folderSeg = $segments[$i].Trim().ToLowerInvariant()
-        if ($ignoredNames -contains $folderSeg) {
-            return $true
-        }
-
-        $checkDirPath = Join-Path -Path $AlbumFullPath -ChildPath (($segments[0..$i]) -join '\')
-        if (Test-Path -LiteralPath $checkDirPath -PathType Container) {
-            $dirObj = Get-Item -LiteralPath $checkDirPath -Force -ErrorAction SilentlyContinue
-            if (Test-HasHiddenOrSystemAttribute -Item $dirObj) {
-                return $true
-            }
-        }
-    }
-
-    return $false
 }
 
 $photoExtensions = @(
@@ -226,18 +171,16 @@ foreach ($album in $albumDirs) {
     }
 }
 
-Write-Host ""
-Write-Host "=== Ringkasan Selesai ===" -ForegroundColor Cyan
-Write-Host "Foto besar dipindahkan : $movedPhotos"
-Write-Host "Video besar dipindahkan: $movedVideos"
-Write-Host "Foto terlewat (non-HP) : $skippedUnclassifiedPhoto"
-Write-Host "Gagal pindah           : $failedMoves"
+Write-AppLog -Message "=== Ringkasan Splitter Selesai ===" -Level "INFO"
+Write-AppLog -Message "Foto besar dipindahkan : $movedPhotos" -Level "INFO"
+Write-AppLog -Message "Video besar dipindahkan: $movedVideos" -Level "INFO"
+Write-AppLog -Message "Foto terlewat (non-HP) : $skippedUnclassifiedPhoto" -Level "INFO"
+Write-AppLog -Message "Gagal pindah           : $failedMoves" -Level "INFO"
 
 if ($failedMoveItems.Count -gt 0) {
-    Write-Host ""
-    Write-Host "Daftar file gagal dipindah:" -ForegroundColor Yellow
+    Write-AppLog -Message "Daftar file gagal dipindah:" -Level "WARNING"
     foreach ($itemPath in $failedMoveItems) {
-        Write-Host "  - $itemPath" -ForegroundColor Yellow
+        Write-AppLog -Message "  - $itemPath" -Level "WARNING"
     }
 }
 

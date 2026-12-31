@@ -49,11 +49,15 @@ function Invoke-PlaySoundNonBlocking {
             }
         }
     } catch {
+        if (-not $script:AudioWarningShown) {
+            $script:AudioWarningShown = $true
+            Write-AppLog -Message "Gagal memutar audio ($SoundFullPath): $($_.Exception.Message)" -Level "WARNING"
+        }
     }
 }
 
 function Play-SuccessSound {
-    if (-not $global:PlaySucceeddSound) { return }
+    if (-not $global:PlaySuccessSound) { return }
     $path = Resolve-SoundFile -CandidateRelativePaths @($global:SoundSucceedPath)
     if ($path) { Invoke-PlaySoundNonBlocking -SoundFullPath $path }
 }
