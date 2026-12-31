@@ -1,6 +1,7 @@
 param(
     [string]$ParentFolder,
-    [switch]$SkipSound
+    [switch]$SkipSound,
+    [int]$MaxParallel = 3
 )
 
 . (Join-Path -Path $PSScriptRoot -ChildPath "Common.ps1")
@@ -12,57 +13,58 @@ if ($null -eq $folderInput) {
 
 $hasFfmpeg = $null -ne (Get-Command ffmpeg -ErrorAction SilentlyContinue)
 if (-not $hasFfmpeg) {
-    Write-Host "ERROR: 'ffmpeg' tidak ditemukan di PATH. Konversi dibatalkan." -ForegroundColor Red
-    if (-not $SkipSound) { Play-BreakSound }
+    Write-AppLog -Message "ERROR: 'ffmpeg' tidak ditemukan di PATH. Konversi dibatalkan." -Level "WARNING"
+    if (-not $SkipSound) { Play-BreakSound -WaitBeforeExit }
     exit 1
 }
 
-$allHeicFiles = Get-ChildItem -LiteralPath $folderInput -Recurse -File -Force -ErrorAction SilentlyContinue |
-    Where-Object {
-        $_.Extension -ieq ".heic" -and
-        -not ($_.FullName -match '\\(Convert|Heic|Heic to Jpg|Video Besar|Foto Besar HP Ervin|Foto Besar HP Novivi|File Dimensi HP Ervin|File Dimensi HP Novivi)\\')
-    }
+$files = @(Get-FilesSkippingDirs -RootDir $folderInput -SkipDirNamesLower $global:IgnoredFolderNamesLower |
+    Where-Object { $_.Extension -ieq ".heic" })
 
-$files = @($allHeicFiles)
 if ($files.Count -eq 0) {
-    Write-Host "Tidak ada file .heic ditemukan di: $folderInput"
-    if (-not $SkipSound) { Play-CompletedSound }
+    Write-AppLog -Message "Tidak ada file .heic ditemukan di: $folderInput" -Level "INFO"
+    if (-not $SkipSound) { Play-CompletedSound -WaitBeforeExit }
     exit 0
 }
 
-$hasExifTool = $null -ne (Get-Command exiftool -ErrorAction SilentlyContinue)
-if (-not $hasExifTool) {
-    Write-Host "Catatan: 'exiftool' tidak terdeteksi. Timestamp file (CreationTime & LastWriteTime) tetap disalin dari HEIC." -ForegroundColor Yellow
-}
-
+if ($MaxParallel -lt 1) { $MaxParallel = 1 }
 $total = $files.Count
-$idx = 0
 $ok = 0
 $fail = 0
 $moveFail = 0
 $failedConvertFiles = New-Object System.Collections.Generic.List[string]
 $failedMoveFiles = New-Object System.Collections.Generic.List[string]
+$reservedPaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+$rootWithSep = $folderInput.TrimEnd('\', '/') + '\'
 
-foreach ($file in $files) {
-    $idx++
-    $currentDir = $file.DirectoryName
-    $outDir = Join-Path -Path $currentDir -ChildPath "Convert"
-    $heicArchiveDir = Join-Path -Path $currentDir -ChildPath "Heic"
+Write-AppLog -Message "Memulai konversi $total file HEIC (paralel maks $MaxParallel)..." -Level "INFO"
 
-    Ensure-Directory -DirPath $outDir
-    Ensure-Directory -DirPath $heicArchiveDir
+$activeTasks = New-Object System.Collections.Generic.List[object]
 
-    $origCreationTime = $file.CreationTime
-    $origLastWriteTime = $file.LastWriteTime
+function Format-SafeProcessArg {
+    param([Parameter(Mandatory = $true)][string]$Value)
+    $escaped = $Value -replace '(\\*)"', '$1$1\"'
+    $escaped = $escaped -replace '(\\+)$', '$1$1'
+    return '"' + $escaped + '"'
+}
 
-    $outFile = Get-UniqueDestinationPath -TargetDir $outDir -FileName ($file.BaseName + ".jpg")
-    $movedFile = Get-UniqueDestinationPath -TargetDir $heicArchiveDir -FileName $file.Name
+function Complete-HeicConversionTask {
+    param([Parameter(Mandatory = $true)]$Task)
 
-    Write-Host "[$idx/$total] Konversi: $($file.FullName) -> Convert\$(Split-Path -Leaf $outFile)"
+    $Task.Process.WaitForExit()
+    $elapsedSec = [Math]::Round(([datetime]::UtcNow - $Task.StartedUtc).TotalSeconds, 1)
+    $exitCode = $Task.Process.ExitCode
+    $file = $Task.File
+    $outFile = $Task.OutFile
+    $movedFile = $Task.MovedFile
+    $relLabel = if ($file.FullName.StartsWith($rootWithSep, [System.StringComparison]::OrdinalIgnoreCase)) {
+        $file.FullName.Substring($rootWithSep.Length)
+    } else {
+        $file.Name
+    }
 
-    & ffmpeg -hide_banner -loglevel error -y -i $file.FullName -map_metadata 0 -q:v 1 $outFile
     $jpgValid = $false
-    if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $outFile -PathType Leaf)) {
+    if ($exitCode -eq 0 -and (Test-Path -LiteralPath $outFile -PathType Leaf)) {
         $jpgInfo = Get-Item -LiteralPath $outFile -ErrorAction SilentlyContinue
         if ($null -ne $jpgInfo -and [long]$jpgInfo.Length -gt 0L) {
             $jpgValid = $true
@@ -72,61 +74,99 @@ foreach ($file in $files) {
     }
 
     if ($jpgValid) {
-        if ($hasExifTool) {
-            & exiftool -overwrite_original -TagsFromFile $file.FullName -All:All $outFile 2>$null | Out-Null
-        }
-
         try {
             $jpgItem = Get-Item -LiteralPath $outFile -ErrorAction Stop
-            $jpgItem.CreationTime = $origCreationTime
-            $jpgItem.LastWriteTime = $origLastWriteTime
+            $jpgItem.CreationTime = $Task.OrigCreationTime
+            $jpgItem.LastWriteTime = $Task.OrigLastWriteTime
         } catch {
-            Write-Host "  [PERINGATAN] Gagal menyalin timestamp file ke JPG: $($_.Exception.Message)" -ForegroundColor Yellow
+            Write-AppLog -Message "[PERINGATAN] Gagal menyalin timestamp file ke JPG ($relLabel): $($_.Exception.Message)" -Level "WARNING"
         }
 
-        $movedOk = $false
-        $lastMoveErr = ""
-        for ($attempt = 1; $attempt -le 3; $attempt++) {
-            try {
-                Move-Item -LiteralPath $file.FullName -Destination $movedFile -ErrorAction Stop
-                $ok++
-                $movedOk = $true
-                Play-SucceeddSound
-                Write-Host "  [OK] Dipindah ke Heic\$(Split-Path -Leaf $movedFile)" -ForegroundColor Green
-                break
-            } catch {
-                $lastMoveErr = $_.Exception.Message
-                if (-not $SkipSound) { Play-BreakSound }
-                if (Test-IsPermanentFileError -ErrorRecord $_) {
-                    break
-                }
-                Start-Sleep -Milliseconds (1000 * $attempt)
-            }
-        }
-        if (-not $movedOk) {
-            $moveFail++
+        $moveRes = Invoke-MoveItemWithRetry -SourcePath $file.FullName -DestinationPath $movedFile -SkipSound:$SkipSound
+        if ($moveRes.Success) {
+            $script:ok++
+            Play-SuccessSound
+            Write-AppLog -Message "[$($Task.Index)/$total] OK ($($elapsedSec)s): $relLabel -> Convert\$(Split-Path -Leaf $outFile)" -Level "INFO"
+        } else {
+            $script:moveFail++
             $failedMoveFiles.Add($file.FullName)
-            Write-Host "  [KONVERSI OK, GAGAL PINDAH] $($file.Name) -> $lastMoveErr" -ForegroundColor Yellow
+            Write-AppLog -Message "[$($Task.Index)/$total] KONVERSI OK ($($elapsedSec)s), GAGAL PINDAH $relLabel -> $($moveRes.ErrorMessage)" -Level "WARNING"
         }
     } else {
-        $fail++
+        $script:fail++
         $failedConvertFiles.Add($file.FullName)
-        Write-Host "  [GAGAL KONVERSI / FILE KOSONG] $($file.Name)" -ForegroundColor Red
+        if (-not $SkipSound) { Invoke-BreakAudioAlert }
+        Write-AppLog -Message "[$($Task.Index)/$total] GAGAL KONVERSI / FILE KOSONG ($($elapsedSec)s): $relLabel" -Level "WARNING"
     }
 }
 
-Write-Host ""
-Write-Host "Selesai konversi. Berhasil: $ok | Gagal konversi: $fail | Gagal pindah: $moveFail"
+$idx = 0
+foreach ($file in $files) {
+    $idx++
+    $currentDir = $file.DirectoryName
+    $outDir = Join-Path -Path $currentDir -ChildPath "Convert"
+    $heicArchiveDir = Join-Path -Path $currentDir -ChildPath "Heic"
+
+    Ensure-Directory -DirPath $outDir
+    Ensure-Directory -DirPath $heicArchiveDir
+
+    $outFile = Get-UniqueDestinationPath -TargetDir $outDir -FileName ($file.BaseName + ".jpg") -ReservedPaths $reservedPaths
+    $movedFile = Get-UniqueDestinationPath -TargetDir $heicArchiveDir -FileName $file.Name -ReservedPaths $reservedPaths
+
+    while ($activeTasks.Count -ge $MaxParallel) {
+        $doneIdx = -1
+        for ($i = 0; $i -lt $activeTasks.Count; $i++) {
+            if ($activeTasks[$i].Process.HasExited) {
+                $doneIdx = $i
+                break
+            }
+        }
+        if ($doneIdx -lt 0) {
+            Start-Sleep -Milliseconds 150
+            continue
+        }
+        $finished = $activeTasks[$doneIdx]
+        $activeTasks.RemoveAt($doneIdx)
+        Complete-HeicConversionTask -Task $finished
+    }
+
+    $argList = @(
+        "-hide_banner",
+        "-loglevel", "error",
+        "-y",
+        "-i", (Format-SafeProcessArg -Value $file.FullName),
+        "-map_metadata", "0",
+        "-q:v", "1",
+        (Format-SafeProcessArg -Value $outFile)
+    )
+    $proc = Start-Process -FilePath "ffmpeg" -ArgumentList $argList -WindowStyle Hidden -PassThru
+    $activeTasks.Add([PSCustomObject]@{
+        Index             = $idx
+        File              = $file
+        OutFile           = $outFile
+        MovedFile         = $movedFile
+        OrigCreationTime  = $file.CreationTime
+        OrigLastWriteTime = $file.LastWriteTime
+        StartedUtc        = [datetime]::UtcNow
+        Process           = $proc
+    })
+}
+
+foreach ($remaining in $activeTasks) {
+    Complete-HeicConversionTask -Task $remaining
+}
+
+Write-AppLog -Message "Selesai konversi HEIC. Berhasil: $ok | Gagal konversi: $fail | Gagal pindah: $moveFail" -Level "INFO"
 
 if ($failedConvertFiles.Count -gt 0) {
-    Write-Host "Daftar file gagal konversi:" -ForegroundColor Red
+    Write-AppLog -Message "Daftar file gagal konversi:" -Level "WARNING"
     foreach ($f in $failedConvertFiles) {
         Write-Host "  - $f" -ForegroundColor Red
     }
 }
 
 if ($failedMoveFiles.Count -gt 0) {
-    Write-Host "Daftar file gagal pindah ke Heic:" -ForegroundColor Yellow
+    Write-AppLog -Message "Daftar file gagal pindah ke Heic:" -Level "WARNING"
     foreach ($f in $failedMoveFiles) {
         Write-Host "  - $f" -ForegroundColor Yellow
     }

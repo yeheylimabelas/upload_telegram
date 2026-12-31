@@ -10,6 +10,7 @@ Pipeline otomatisasi arsip dan upload media ke Telegram berbasis PowerShell dan 
 - ☕ `src/` — Kode sumber Java (`TelegramSequentialUploader.java`, `UploadConfig.java`, `TelegramApiClient.java`, `MediaMetadataHelper.java`, `MediaResizeService.java`).
 - 🏗️ `build/` — Hasil kompilasi `.class` Java sebelum dijalankan (di-skip otomatis bila `src/*.java` tidak berubah).
 - 🗄️ `.state/` — Penyimpanan state progres terpusat (`progress_<hash>.state`) dan file sementara tulis atomic (`.tmp.$PID`) agar tidak ikut ter-scan uploader.
+- 📝 `.logs/` — Salinan log sesi otomatis (`session_*.log`) dengan pembersihan berkala (> 14 hari).
 - 🔊 `sound/` — File audio notifikasi (`ding.mp3`, `fahhhh-loud.mp3`, `children-yey-sfx.mp3`, `bf-retry-sfx.mp3`, `csgo-okay-lets-go.mp3`).
 - 🖼️ `Convert/` — Folder sementara hasil konversi `.heic` ke `.jpg` sebelum di-rename menjadi `Heic to Jpg/`.
 - 🎞️ `Heic to Jpg/` — Folder hasil akhir konversi JPG yang dirapikan oleh tahap cleanup.
@@ -20,14 +21,14 @@ Pipeline otomatisasi arsip dan upload media ke Telegram berbasis PowerShell dan 
 
 ## ⚙️ Komponen Utama
 
-- 🚀 `run.ps1` — Entry-point launcher dari root proyek; jalankan `.\run.ps1` untuk menu interaktif (1–5) atau langsung `.\run.ps1 5`.
-- 📜 `scripts/Common.ps1` — Memuat seluruh modul di `tools/` secara berurutan; wajib ada sebelum memanggil helper seperti `Test-IsPermanentFileError` atau `Get-UniqueDestinationPath`.
+- 🚀 `run.ps1` — Entry-point launcher dari root proyek; jalankan `.\run.ps1` untuk menu interaktif (1–5) atau langsung `.\run.ps1 5` (mendukung penerusan argumen tambahan).
+- 📜 `scripts/Common.ps1` — Memuat seluruh modul di `tools/` secara berurutan; wajib ada sebelum memanggil helper seperti `Invoke-MoveItemWithRetry` atau `Get-UniqueDestinationPath`.
 - ▶️ `scripts/1runManualJava.ps1` — Validasi `.env` di awal, kompilasi Java, lalu eksekusi `TelegramSequentialUploader` secara manual dengan log berformat dan notifikasi suara penuh.
-- 🔄 `scripts/2runConvertHeicToJpg.ps1` — Cek `ffmpeg` dan `exiftool` di awal, konversi `.heic` ke `.jpg` dengan nama unik (validasi ukuran > 0 byte), salin metadata/timestamp, retry pindah ke `Heic/` dengan deteksi error permanen, rekap file gagal, dan `exit 1` jika ada error.
-- 🧹 `scripts/3runAfterCompletedUploadAll.ps1` — Hapus log upload, rename/gabung `Convert` ke `Heic to Jpg` dengan verifikasi + `Get-UniqueDestinationPath`, kembalikan isi `Heic/`, `Foto Besar`, dan `File Dimensi` dengan retry 3x dan verifikasi folder kosong sebelum dihapus, hapus sisa `(Large)`/`(Medium)`, lalu `exit 1` jika ada error.
-- ✂️ `scripts/4runLargeFileSplitter.ps1` — Filter atribut hidden/system dan file sampah OS (`desktop.ini`, `thumbs.db`, `.ds_store`, `*.tmp`), pisahkan video (>= 48.5 MiB) dan foto besar (>= 10 MiB) dengan retry 3x dan nama unik, rekap kegagalan, dan `exit 1` jika ada error.
-- 🤖 `scripts/5runAutoAll.ps1` — Orkestrator Tahap 0–5 dengan validasi format `.env`, cek dependensi (`java`, `javac`, `ffmpeg`, peringatan `exiftool`), cek sisa disk (>= 2 GB), pembersihan state yatim (> 14 hari), baca/tulis atomic `.state\progress_<hash>.state`, stopwatch durasi total, penghapusan state & `.upload_progress.state` lama setelah cleanup sukses, serta reset `MESSAGE_THREAD_ID` (UTF-8 tanpa BOM).
-- 🧩 `TelegramSequentialUploader.java` & `TelegramApiClient.java` — Scan album dengan kunci log relative-path di Mode 2, pemotongan aman caption (1024 karakter), streaming multipart hemat RAM, timeout upload dinamis, probe `getMe` + backoff bertahap saat sinyal terputus, masking `BOT_TOKEN` pada pesan error, serta auto-resize multi-pass (`MediaResizeService.java`) hingga <= 10 MiB.
+- 🔄 `scripts/2runConvertHeicToJpg.ps1` — Cek `ffmpeg` di awal, konversi `.heic` ke `.jpg` secara paralel terbatas (maks 3 worker) dengan nama unik (validasi ukuran > 0 byte), salin timestamp, retry pindah ke `Heic/` via `Invoke-MoveItemWithRetry`, rekap file gagal, dan `exit 1` jika ada error.
+- 🧹 `scripts/3runAfterCompletedUploadAll.ps1` — Hapus log upload, rename/gabung `Convert` ke `Heic to Jpg` dengan verifikasi + `Get-UniqueDestinationPath`, kembalikan isi `Heic/`, `Foto Besar`, dan `File Dimensi` via `Invoke-MoveItemWithRetry` dan verifikasi folder kosong sebelum dihapus, hapus sisa `(Large)`/`(Medium)`, lalu `exit 1` jika ada error.
+- ✂️ `scripts/4runLargeFileSplitter.ps1` — Filter atribut hidden/system dan file sampah OS (`desktop.ini`, `thumbs.db`, `.ds_store`, `*.tmp`), pisahkan video (>= 48.5 MiB) dan foto besar (>= 10 MiB) via `Invoke-MoveItemWithRetry` dengan nama unik, rekap kegagalan, dan `exit 1` jika ada error.
+- 🤖 `scripts/5runAutoAll.ps1` — Orkestrator Tahap 0–5 dengan validasi format `.env`, cek dependensi (`java`, `javac`, `ffmpeg`), cek sisa disk (>= 2 GB), pembersihan state yatim (> 14 hari), baca/tulis atomic `.state\progress_<hash>.state`, stopwatch durasi total, penghapusan state & `.upload_progress.state` lama setelah cleanup sukses, serta reset `MESSAGE_THREAD_ID` (UTF-8 tanpa BOM).
+- 🧩 `TelegramSequentialUploader.java` & `TelegramApiClient.java` — Scan album (skip membaca metadata file yang sudah `Berhasil`, skip file kosong 0 byte), kunci log relative-path di Mode 2, pemotongan aman caption (1024 karakter), log ukuran file + durasi upload + ringkasan sesi, streaming multipart hemat RAM, timeout upload dinamis, probe `getMe` + backoff bertahap saat sinyal terputus, masking `BOT_TOKEN` pada pesan error, serta auto-resize multi-pass (`MediaResizeService.java`) hingga <= 10 MiB.
 
 ## 🔀 Alur Kerja (`.\run.ps1 5` / `scripts/5runAutoAll.ps1`)
 

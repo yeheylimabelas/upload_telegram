@@ -1,3 +1,56 @@
+function Protect-SensitiveLogText {
+    param([string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) {
+        return $Text
+    }
+    return [System.Text.RegularExpressions.Regex]::Replace(
+        $Text,
+        '\b\d{6,}:[A-Za-z0-9_-]{20,}\b',
+        '[REDACTED_TOKEN]'
+    )
+}
+
+function Initialize-SessionLogFile {
+    if (-not [string]::IsNullOrWhiteSpace($script:SessionLogFile)) {
+        return
+    }
+    try {
+        if (-not (Test-Path -LiteralPath $script:LogDir -PathType Container)) {
+            New-Item -ItemType Directory -Path $script:LogDir -Force | Out-Null
+        }
+        Get-ChildItem -LiteralPath $script:LogDir -Filter "session_*.log" -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-14) } |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+        $stamp = (Get-Date).ToString("yyyyMMdd_HHmmss")
+        $script:SessionLogFile = Join-Path -Path $script:LogDir -ChildPath "session_${stamp}_${PID}.log"
+    } catch {
+        if (-not $script:LogWriteWarningShown) {
+            $script:LogWriteWarningShown = $true
+            Write-Host "[PERINGATAN LOG] Gagal inisialisasi file log sesi: $($_.Exception.Message)" -ForegroundColor Yellow
+        }
+    }
+}
+
+function Write-SessionLogLine {
+    param([string]$FormattedLine)
+    if ([string]::IsNullOrWhiteSpace($FormattedLine)) { return }
+    Initialize-SessionLogFile
+    if ([string]::IsNullOrWhiteSpace($script:SessionLogFile)) { return }
+    try {
+        $safeLine = Protect-SensitiveLogText -Text $FormattedLine
+        [System.IO.File]::AppendAllText(
+            $script:SessionLogFile,
+            $safeLine + [Environment]::NewLine,
+            [System.Text.UTF8Encoding]::new($false)
+        )
+    } catch {
+        if (-not $script:LogWriteWarningShown) {
+            $script:LogWriteWarningShown = $true
+            Write-Host "[PERINGATAN LOG] Gagal menulis ke $($script:SessionLogFile): $($_.Exception.Message)" -ForegroundColor Yellow
+        }
+    }
+}
+
 function Format-ConsoleLogLine {
     param(
         [string]$Message,
@@ -8,7 +61,8 @@ function Format-ConsoleLogLine {
     $now = Get-Date
     $offset = $now.ToString("zzz")
     $ts = $now.ToString("yyyy-MM-dd HH:mm:ss") + " " + $offset
-    return "[$ts] $Level : $Message"
+    $safeMsg = Protect-SensitiveLogText -Text $Message
+    return "[$ts] $Level : $safeMsg"
 }
 
 function Write-AppLog {
@@ -25,6 +79,7 @@ function Write-AppLog {
     } else {
         Write-Host $formatted
     }
+    Write-SessionLogLine -FormattedLine $formatted
 }
 
 function Format-JavaStreamLine {
@@ -36,7 +91,7 @@ function Format-JavaStreamLine {
         return $null
     }
 
-    $trimmed = $Line.TrimEnd("`r", "`n")
+    $trimmed = Protect-SensitiveLogText -Text ($Line.TrimEnd("`r", "`n"))
     if ($trimmed -match '^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [+-]\d{2}:\d{2})\]\s+(INFO|WARNING)\s*:') {
         return $trimmed
     }

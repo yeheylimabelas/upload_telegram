@@ -1,6 +1,8 @@
 param(
     [Parameter(Position = 0)]
-    [string]$Choice
+    [string]$Choice,
+    [Parameter(ValueFromRemainingArguments = $true)]
+    [string[]]$PassThruArgs
 )
 
 $scriptsDir = Join-Path -Path $PSScriptRoot -ChildPath "scripts"
@@ -9,7 +11,7 @@ $menuMap = @{
     "2" = @{ Name = "2runConvertHeicToJpg.ps1"; Label = "2. Convert HEIC ke JPG" }
     "3" = @{ Name = "3runAfterCompletedUploadAll.ps1"; Label = "3. Cleanup Setelah Upload Selesai" }
     "4" = @{ Name = "4runLargeFileSplitter.ps1"; Label = "4. Sisir Video / Foto Besar" }
-    "5" = @{ Name = "5runAutoAll.ps1"; Label = "5. Auto All" }
+    "5" = @{ Name = "5runAutoAll.ps1"; Label = "5. Auto All (Tahap 0 sampai 5)" }
 }
 
 if ([string]::IsNullOrWhiteSpace($Choice)) {
@@ -35,5 +37,9 @@ if (-not (Test-Path -LiteralPath $targetScript -PathType Leaf)) {
     exit 1
 }
 
-& $targetScript
+if ($PassThruArgs -and $PassThruArgs.Count -gt 0) {
+    & $targetScript @PassThruArgs
+} else {
+    & $targetScript
+}
 exit $LASTEXITCODE

@@ -52,7 +52,10 @@ foreach ($convDir in $convertDirs) {
             $children = Get-ChildItem -LiteralPath $convDir.FullName -Force -ErrorAction Stop
             foreach ($child in $children) {
                 $uniqueDest = Get-UniqueDestinationPath -TargetDir $targetDir -FileName $child.Name
-                Move-Item -LiteralPath $child.FullName -Destination $uniqueDest -ErrorAction Stop
+                $moveRes = Invoke-MoveItemWithRetry -SourcePath $child.FullName -DestinationPath $uniqueDest -SkipSound:$SkipSound
+                if (-not $moveRes.Success) {
+                    throw "Gagal memindahkan $($child.Name) -> $($moveRes.ErrorMessage)"
+                }
             }
             $remainingChildren = @(Get-ChildItem -LiteralPath $convDir.FullName -Force -ErrorAction SilentlyContinue)
             if ($remainingChildren.Count -eq 0) {
@@ -74,7 +77,7 @@ foreach ($convDir in $convertDirs) {
         Write-Host " [RENAME OK] $($convDir.FullName) -> $targetDir" -ForegroundColor Green
     } catch {
         $failedConvert++
-        if (-not $SkipSound) { Play-BreakSound }
+        if (-not $SkipSound) { Invoke-BreakAudioAlert }
         Write-Host " [GAGAL RENAME] $($convDir.FullName) -> $($_.Exception.Message)" -ForegroundColor Yellow
     }
 }
@@ -95,30 +98,15 @@ foreach ($hDir in $heicDirs) {
     $hadMoveError = $false
 
     foreach ($item in $itemsInside) {
-        $destPath = Join-Path -Path $upOneLevel -ChildPath $item.Name
-        $movedOk = $false
-        $lastErr = ""
-        for ($attempt = 1; $attempt -le 3; $attempt++) {
-            try {
-                $uniqueDest = Get-UniqueDestinationPath -TargetDir $upOneLevel -FileName $item.Name
-                Move-Item -LiteralPath $item.FullName -Destination $uniqueDest -ErrorAction Stop
-                $movedFromHeic++
-                $movedOk = $true
-                Write-Host " [PINDAH] $($item.Name) -> $upOneLevel"
-                break
-            } catch {
-                $lastErr = $_.Exception.Message
-                if (-not $SkipSound) { Play-BreakSound }
-                if (Test-IsPermanentFileError -ErrorRecord $_) {
-                    break
-                }
-                Start-Sleep -Milliseconds (1000 * $attempt)
-            }
-        }
-        if (-not $movedOk) {
+        $uniqueDest = Get-UniqueDestinationPath -TargetDir $upOneLevel -FileName $item.Name
+        $moveRes = Invoke-MoveItemWithRetry -SourcePath $item.FullName -DestinationPath $uniqueDest -SkipSound:$SkipSound
+        if ($moveRes.Success) {
+            $movedFromHeic++
+            Write-AppLog -Message "[PINDAH] $($item.Name) -> $upOneLevel\$(Split-Path -Leaf $uniqueDest)" -Level "INFO"
+        } else {
             $failedHeic++
             $hadMoveError = $true
-            Write-Host " [GAGAL PINDAH] $($item.FullName) -> $lastErr" -ForegroundColor Yellow
+            Write-AppLog -Message "[GAGAL PINDAH] $($item.FullName) -> $($moveRes.ErrorMessage)" -Level "WARNING"
         }
     }
 
@@ -140,12 +128,7 @@ $deletedResizedInStaging = 0
 $removedBigPhotoDirs = 0
 $failedBigPhotos = 0
 
-$bigPhotoMap = @{
-    "foto besar hp ervin"   = "HP Ervin"
-    "foto besar hp novivi"  = "HP Novivi"
-    "file dimensi hp ervin" = "HP Ervin"
-    "file dimensi hp novivi"= "HP Novivi"
-}
+$bigPhotoMap = $global:BigPhotoFolderMap
 
 $bigPhotoDirs = Get-ChildItem -LiteralPath $parentInput -Recurse -Directory -Force -ErrorAction SilentlyContinue |
     Where-Object { $bigPhotoMap.ContainsKey($_.Name.Trim().ToLowerInvariant()) } |
