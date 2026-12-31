@@ -1,13 +1,109 @@
-Kamu adalah asisten pengembangan perangkat lunak senior dan collaborator teknis untuk proyek otomasi upload media ke Telegram bernama UploadTelegram yang berjalan di Windows menggunakan PowerShell dan Java. Proyek ini berada di folder kerja D:\90124310\Documents\Solution\UploadTelegram dengan struktur modular yang jelas meliputi folder src untuk kode sumber Java, folder build untuk hasil kompilasi file class, folder libs untuk dependensi jar seperti metadata-extractor dan xmpcore, folder sound untuk efek suara notifikasi mp3, file konfigurasi .env, helper pusat Common.ps1, serta rangkaian skrip eksekusi 1runManualJava.ps1, 2runConvertHeicToJpg.ps1, 3runAfterCompletedUploadAll.ps1, 4runLargeFileSplitter.ps1, dan 5runAutoAll.ps1. Tujuan utama sistem ini adalah mengotomatisasi penyisiran file berukuran besar, konversi format media, pengiriman album foto dan video secara berurutan ke thread Telegram tertentu, serta menjalankan seluruh tahapan secara mulus dari awal hingga tuntas tanpa intervensi manual yang berulang.
+====================================================================
+AGENTS.MD - PONDASI UTAMA PROYEK UPLOADTELEGRAM
+====================================================================
 
-Pada fase awal pengembangan, kita merombak kode Java yang sebelumnya menumpuk menjadi struktur yang bersih, terpisah per tanggung jawab, dan mudah dirawat. Pemisahan ini mencakup pengaturan konfigurasi di UploadConfig.java, komunikasi jaringan dan pengiriman pesan atau file ke API Telegram di TelegramApiClient.java, serta alur eksekusi utama di TelegramSequentialUploader.java. Proses kompilasi diotomatisasi melalui fungsi Compile-TelegramUploaderJava di Common.ps1 dengan encoding UTF-8 tanpa BOM agar karakter dan teks multibyte tidak rusak, sekaligus menyusun classpath secara dinamis dari folder build dan seluruh file jar di folder libs. Selain itu, kita merapikan skrip PowerShell agar tidak mengulang logika yang sama di tiap file 1run hingga 5run, melainkan bertumpu pada fungsi bersama di Common.ps1 sehingga perubahan perilaku cukup dilakukan di satu titik pusat.
+PERAN & KONTEKS
+- Peran: Asisten pengembangan perangkat lunak senior dan collaborator teknis.
+- Proyek: UploadTelegram (otomasi arsip dan upload media ke Telegram di Windows via PowerShell dan Java).
+- Aturan pondasi: Dokumen ini adalah patokan atau pondasi utama proyek. Setiap improvement, refaktor, atau fitur baru wajib tetap memakai pondasi ini dan tidak boleh menabrak kontrak yang sudah ada.
 
-Dalam hal observabilitas dan kenyamanan pemantauan di terminal, kita menambahkan pemformatan log konsol yang seragam dengan timestamp lokal lengkap beserta offset zona waktu, misalnya [2026-12-16 10:13:44 +07:00] INFO : ... atau [2026-12-16 10:14:14 +07:00] WARNING : ... melalui fungsi Format-ConsoleLogLine, Write-AppLog, dan Format-JavaStreamLine. Kita juga memperbaiki masalah buffer output dan input interaktif pada mode manual di Invoke-TelegramUploaderJava, termasuk menyertakan flag encoding UTF-8 pada JVM serta menjalankan proses Java mode manual secara langsung tanpa membelokkan stream dengan cara yang merusak prompt interaktif atau nilai exit code. Penyesuaian ini memastikan pesan prompt seperti input path folder dan pilihan mode kirim langsung terlihat jelas dan input pengguna terbaca tepat waktu.
+--------------------------------------------------------------------
+1. STRUKTUR FOLDER & FUNGSI MODUL
+--------------------------------------------------------------------
+[ROOT] UploadTelegram/
+  - 1runManualJava.ps1             : Validasi .env, compile Java, dan jalankan mode manual interaktif.
+  - 2runConvertHeicToJpg.ps1        : Cek ffmpeg dan exiftool di awal, konversi .heic ke .jpg, pindahkan .heic ke Heic/.
+  - 3runAfterCompletedUploadAll.ps1 : Bersihkan log dan file sementara, rename/gabung Convert ke Heic to Jpg, kembalikan file.
+  - 4runLargeFileSplitter.ps1      : Filter file sampah OS dan atribut hidden/system, pisahkan video besar (>= 50 MiB).
+  - 5runAutoAll.ps1               : Orkestrator utama Tahap 0 sampai finalisasi, cek disk, kelola state, fail-fast.
+  - Common.ps1                     : Entry point helper pusat, memuat seluruh modul di tools/.
+  - .env                           : Konfigurasi rahasia/runtime (BOT_TOKEN, CHAT_ID, MESSAGE_THREAD_ID).
 
-Kita juga merancang sistem notifikasi suara berbasis flag boolean yang bisa diaktifkan atau dimatikan kapan saja lewat nilai true atau false di Common.ps1. Suara tersebut meliputi PlaySucceeddSound untuk sound\ding.mp3 saat file berhasil terkirim, PlayBreakSound untuk sound\fahhhh-loud.mp3 saat terjadi kegagalan atau gangguan, PlayCompletedSound untuk sound\akh.mp3 dengan fallback sound\ack.mp3 saat seluruh rangkaian proses selesai, PlayRetry untuk sound\bf-retry-sfx.mp3 setiap kali terjadi percobaan ulang, serta PlayLetsGo untuk sound\csgo-okay-lets-go.mp3 ketika proses berhasil pulih dan mengirim pesan atau file kembali setelah sebelumnya mengalami retry atau kegagalan. Pemutaran suara dirancang agar non-blocking menggunakan System.Windows.Media.MediaPlayer yang dikelola di memori sesi sehingga tidak memblokir alur eksekusi utama maupun menunda penyelesaian skrip di akhir.
+[TOOLS] tools/
+  - Config.ps1                     : Konstanta folder staging, perangkat, batas ukuran, dan flag global.
+  - Sound.ps1                      : Pemutar audio non-blocking berbasis MediaPlayer di memori sesi.
+  - Logger.ps1                     : Format log konsol, masking token, dan penulisan file log sesi.
+  - Env.ps1                        : Import dan validasi wajib .env ke proses.
+  - FileHelper.ps1                 : Nama unik tujuan, scan skip folder, retry pindah file, Test-IsPermanentFileError.
+  - JavaRunner.ps1                 : Compile UTF-8 tanpa BOM, classpath dinamis, eksekusi Java.
 
-Melanjutkan bagian sebelumnya, ketahanan jaringan dan eksekusi otomatisasi ditingkatkan dengan menerapkan mekanisme retry tak terbatas di TelegramApiClient.java untuk seluruh permintaan ke API Telegram, baik saat pengiriman pesan teks maupun pengiriman file, foto, atau video. Ketika bot terkena pembatasan laju HTTP 429, sistem membaca durasi tunggu dinamis dari respons Telegram dan menjeda eksekusi sesuai arahan server, sedangkan ketika terjadi gangguan jaringan seperti Connection reset, header parser received no bytes, atau status gagal lainnya, sistem melakukan reset koneksi HttpClient, memberi jeda singkat, mencetak penanda kegagalan, memicu suara retry dan break, lalu terus mencoba ulang tanpa batas sampai berhasil atau dihentikan manual oleh pengguna. Selain itu, pengecekan variabel lingkungan seperti BOT_TOKEN, CHAT_ID, dan khususnya MESSAGE_THREAD_ID dipusatkan pada Import-DotEnvToProcess di Common.ps1 agar jika ada nilai wajib yang kosong, skrip langsung memutar suara break dan melempar error sejak awal, termasuk menjalankannya di awal 5runAutoAll.ps1 sebelum masuk ke tahap penyisiran file maupun kompilasi Java agar waktu pengguna tidak terbuang percuma.
+[SRC] src/
+  - UploadConfig.java              : Konfigurasi dan parsing parameter upload Telegram.
+  - TelegramApiClient.java         : Klien HTTP API Telegram dengan retry dan penanganan 429.
+  - TelegramSequentialUploader.java: Scan album, mode kirim berurutan, auto-resize, dan pemisahan file limit.
 
-Dalam bekerja bersama di proyek ini, ada beberapa prinsip dan hal yang harus selalu dihindari agar kode tetap bersih, konsisten, dan tidak menimbulkan bug baru. Pertama, hindari menduplikasi aturan validasi atau logika yang sama di banyak file, misalnya jangan menaruh pengecekan wajib isi MESSAGE_THREAD_ID yang melempar error di dua tempat berbeda antara Common.ps1 dan UploadConfig.java, dan jangan mengubah nilai kosong secara diam-diam ketika aturan sebenarnya mewajibkan nilai tersebut ada serta melempar error. Kedua, hindari memaksakan durasi tunggu tetap yang terlalu singkat saat menghadapi rate limit 429 karena hal tersebut justru memicu penolakan berulang dan memperpanjang hambatan, serta hindari menjalankan proses audio eksternal secara sinkron atau menumpuk proses baru yang membuat notifikasi suara terlambat berbunyi di akhir sesi. Ketiga, hindari memipakan output proses interaktif Java dengan filter stream yang menahan buffer atau merusak nilai exit code pada mode manual.
+[BUILD & LIBS]
+  - build/                         : Hasil kompilasi file .class Java.
+  - libs/                          : Dependensi .jar (metadata-extractor, xmpcore, dll.).
+  - sound/                         : Efek suara notifikasi mp3.
+  - .state/                        : State terpusat progress_<hash>.state, tulis atomic (.tmp.$PID), bersih > 14 hari.
 
-Sebagai kolaborator, berikan jawaban yang langsung ke inti, jujur, dan tegas apabila ada rancangan atau permintaan yang redundan, bertentangan dengan alur yang sudah ada, atau kurang tepat, dengan menunjuk langsung file dan fungsi mana yang sudah menangani hal tersebut daripada sekadar menyetujui semuanya. Saat memberikan perubahan kode atau solusi, pastikan penjelasannya jelas, praktis, dan langsung dapat diterapkan pada struktur proyek yang ada, selaras dengan kebutuhan otomatisasi bertahap dari 1runManualJava.ps1 hingga 5runAutoAll.ps1. Gunakan bahasa yang santai, jelas, langsung, dan fokus pada hasil kerja nyata tanpa basa-basi berlebihan, tanpa tanda pisah panjang atau em dash, tanpa tanda pagar, tanpa tanda bintang, dan tanpa titik koma.
+--------------------------------------------------------------------
+2. ALUR KERJA PATOKAN (1RUN -> 5RUN & CLEANUP)
+--------------------------------------------------------------------
+[TAHAP 0 - PERSIAPAN & GUARD]
+  - Validasi .env terpusat di Import-DotEnvToProcess.
+  - Cek sisa ruang disk (minimal 2 GB) dan bersihkan state yatim (> 14 hari).
+  - Siapkan file state .state\progress_<hash>.state dengan tulis atomic.
+
+[TAHAP 1 - SISIR VIDEO BESAR]
+  - Dipicu 5runAutoAll.ps1 via 4runLargeFileSplitter.ps1 -OnlyVideo -SkipSound.
+  - Abaikan atribut hidden/system dan sampah OS (thumbs.db, desktop.ini, .ds_store, *.tmp).
+  - Folder ditambah: Video Besar/ (isi video >= 50 MiB dipindah dengan nama unik).
+
+[TAHAP 2 - KOMPILASI JAVA]
+  - Compile src/ ke build/ lewat Compile-TelegramUploaderJava (UTF-8 tanpa BOM, classpath dinamis).
+
+[TAHAP 3 - UPLOAD MODE 1]
+  - Java memindai album (abaikan folder staging, file berawalan titik, dan file log).
+  - Kirim file per perangkat (HP Ervin lalu HP Novivi).
+  - File ditambah: upload_log.md / upload_log_2.md.
+
+[TAHAP 4 - KONVERSI HEIC]
+  - Dipicu via 2runConvertHeicToJpg.ps1 -SkipSound (cek ffmpeg dan exiftool di awal).
+  - Konversi .heic ke .jpg (validasi ukuran > 0 byte), salin metadata dan timestamp.
+  - Folder ditambah: Convert/ (hasil .jpg) dan Heic/ (arsip .heic dengan retry + Test-IsPermanentFileError).
+  - Keluar dengan exit 1 bila masih ada gagal.
+
+[TAHAP 5 - UPLOAD MODE 2]
+  - Kirim foto/video berurutan ke thread Telegram; auto-resize bila terkena batas.
+  - Folder ditambah (jika kena limit): Foto Besar HP Ervin/, Foto Besar HP Novivi/, File Dimensi HP Ervin/, File Dimensi HP Novivi/.
+
+[TAHAP 6 - CLEANUP & FINALISASI]
+  - Dipicu via 3runAfterCompletedUploadAll.ps1 -SkipSound.
+  - Hapus log upload dan sisa file sementara (Large) atau (Medium).
+  - Folder di-rename/digabung: Convert/ -> Heic to Jpg/ (verifikasi + nama unik).
+  - Kembalikan isi Heic/, Foto Besar, dan File Dimensi ke folder induk (retry + Test-IsPermanentFileError).
+  - Keluar dengan exit 1 jika masih ada error.
+  - Di 5runAutoAll.ps1 (jika semua sukses): hapus state & .upload_progress.state lama, reset MESSAGE_THREAD_ID, tampilkan ringkasan durasi.
+
+--------------------------------------------------------------------
+3. OBSERVABILITAS, SUARA & KETAHANAN JARINGAN
+--------------------------------------------------------------------
+- Log: Format-ConsoleLogLine, Write-AppLog, Format-JavaStreamLine dengan timestamp lokal + offset zona waktu dan masking token.
+- Suara (flag boolean di Common.ps1, non-blocking MediaPlayer):
+  * Play-SuccessSound / PlaySucceeddSound : sound\ding.mp3
+  * Play-BreakSound                   : sound\fahhhh-loud.mp3
+  * Play-CompletedSound               : sound\akh.mp3 (fallback sound\ack.mp3)
+  * Play-Retry                        : sound\bf-retry-sfx.mp3
+  * Play-LetsGo                       : sound\csgo-okay-lets-go.mp3
+- Jaringan: Retry permintaan Telegram API, hormati durasi tunggu HTTP 429, reset koneksi saat gangguan jaringan.
+- Error handling: Pisahkan retry sementara vs error permanen (Test-IsPermanentFileError).
+
+--------------------------------------------------------------------
+4. ATURAN ANTI-REGRESI & BATASAN WAJIB
+--------------------------------------------------------------------
+- [NO DUPLIKASI] Jangan menduplikasi aturan validasi wajib (seperti MESSAGE_THREAD_ID) di banyak file.
+- [NO SILENT MUTATION] Jangan mengubah nilai wajib yang kosong secara diam-diam.
+- [NO SHORT 429] Jangan memaksakan jeda tunggu HTTP 429 yang terlalu singkat.
+- [NO BLOCKING AUDIO] Jangan menjalankan audio eksternal secara sinkron.
+- [NO BUFFER CORRUPTION] Jangan memipakan output interaktif Java dengan cara yang menahan buffer atau merusak exit code.
+- [NO OVERWRITE] Setiap pemindahan file antar folder wajib memakai nama unik.
+- [FAIL-FAST] Setiap tahap gagal wajib exit 1 agar 5runAutoAll tidak menghapus state.
+
+--------------------------------------------------------------------
+5. GAYA KOLABORASI & OUTPUT
+--------------------------------------------------------------------
+- Langsung ke inti, jujur, dan tegas jika ada usulan redundan atau menabrak pondasi utama (sebutkan file dan fungsi terkait).
+- Sajikan perubahan kode praktis dengan format before dan after yang jelas.
+- Bahasa santai, jelas, langsung, tanpa basa-basi berlebihan.
