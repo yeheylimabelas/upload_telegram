@@ -18,9 +18,15 @@ function Initialize-SessionLogFile {
         if (-not (Test-Path -LiteralPath $script:LogDir -PathType Container)) {
             New-Item -ItemType Directory -Path $script:LogDir -Force | Out-Null
         }
-        Get-ChildItem -LiteralPath $script:LogDir -Filter "session_*.log" -File -ErrorAction SilentlyContinue |
-            Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-14) } |
-            Remove-Item -Force -ErrorAction SilentlyContinue
+        $existingLogs = @(Get-ChildItem -LiteralPath $script:LogDir -Filter "session_*.log" -File -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending)
+        $cutoff = (Get-Date).AddDays(-14)
+        for ($i = 0; $i -lt $existingLogs.Count; $i++) {
+            $logItem = $existingLogs[$i]
+            if ($i -ge $global:MaxLogSessionFiles -or $logItem.LastWriteTime -lt $cutoff) {
+                Remove-Item -LiteralPath $logItem.FullName -Force -ErrorAction SilentlyContinue
+            }
+        }
         $stamp = (Get-Date).ToString("yyyyMMdd_HHmmss")
         $script:SessionLogFile = Join-Path -Path $script:LogDir -ChildPath "session_${stamp}_${PID}.log"
     } catch {

@@ -5,6 +5,7 @@ $toolModules = @(
     "Sound.ps1",
     "Logger.ps1",
     "Env.ps1",
+    "Preflight.ps1",
     "FileHelper.ps1",
     "JavaRunner.ps1"
 )

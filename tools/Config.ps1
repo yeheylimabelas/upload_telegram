@@ -41,8 +41,12 @@ $global:SoundCompletedPath = "sound\children-yey-sfx.mp3"
 $global:SoundRetryPath     = "sound\bf-retry-sfx.mp3"
 $global:SoundLetsGoPath    = "sound\csgo-okay-lets-go.mp3"
 
-# Jeda minimal (detik) agar suara retry/error tidak spam
+# Jeda minimal (detik) agar suara retry/error tidak spam & batas konfigurasi terpusat
 $global:RetrySoundCooldownSeconds = 15
+$global:MaxFileMoveRetry = 3
+$global:MinFreeDiskBytes = 2GB
+$global:MaxLogSessionFiles = 30
+$global:DefaultHeicMaxParallel = [Math]::Min(4, [Math]::Max(2, [int]([Environment]::ProcessorCount / 2)))
 
 $script:HadRetryFailureInSession = $false
 $script:LastRetrySoundUtc = [datetime]::MinValue

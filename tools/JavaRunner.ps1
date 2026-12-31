@@ -1,22 +1,3 @@
-function Test-RequiredCommands {
-    param(
-        [string[]]$Commands = @("java", "javac", "ffmpeg")
-    )
-
-    $missing = @()
-    foreach ($cmd in $Commands) {
-        if ($null -eq (Get-Command $cmd -ErrorAction SilentlyContinue)) {
-            $missing += $cmd
-        }
-    }
-
-    if ($missing.Count -gt 0) {
-        Write-AppLog -Message ("Perintah wajib tidak ditemukan di PATH: " + ($missing -join ", ")) -Level "WARNING"
-        return $false
-    }
-    return $true
-}
-
 function Get-JavaClasspath {
     $libsDir = Join-Path -Path $script:WorkDir -ChildPath "libs"
     $jarFiles = @(Get-ChildItem -LiteralPath $libsDir -Filter "*.jar" -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
@@ -24,6 +5,29 @@ function Get-JavaClasspath {
         return $null
     }
     return ((@($script:BuildDir) + $jarFiles) -join ";")
+}
+
+function Get-JavaBuildSourceHash {
+    param(
+        [System.IO.FileInfo[]]$JavaFiles,
+        [System.IO.FileInfo[]]$JarFiles
+    )
+
+    $parts = New-Object System.Collections.Generic.List[string]
+    foreach ($jf in ($JavaFiles | Sort-Object Name)) {
+        $parts.Add("J:$($jf.Name):$($jf.Length):$($jf.LastWriteTimeUtc.Ticks)")
+    }
+    foreach ($jar in ($JarFiles | Sort-Object Name)) {
+        $parts.Add("L:$($jar.Name):$($jar.Length):$($jar.LastWriteTimeUtc.Ticks)")
+    }
+    $raw = $parts -join "|"
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($raw))
+        return ([System.BitConverter]::ToString($bytes)).Replace("-", "")
+    } finally {
+        $sha.Dispose()
+    }
 }
 
 function Compile-TelegramUploaderJava {
@@ -40,31 +44,21 @@ function Compile-TelegramUploaderJava {
         return $false
     }
 
+    $libsDir = Join-Path -Path $script:WorkDir -ChildPath "libs"
+    $jarFiles = @(Get-ChildItem -LiteralPath $libsDir -Filter "*.jar" -File -ErrorAction SilentlyContinue)
+    $hashFile = Join-Path -Path $script:BuildDir -ChildPath ".src.hash"
+    $currentHash = Get-JavaBuildSourceHash -JavaFiles $javaFiles -JarFiles $jarFiles
+
     if (-not $Force) {
         $classFiles = @(Get-ChildItem -LiteralPath $script:BuildDir -Filter "*.class" -File -ErrorAction SilentlyContinue)
-        $libsDir = Join-Path -Path $script:WorkDir -ChildPath "libs"
-        $jarFiles = @(Get-ChildItem -LiteralPath $libsDir -Filter "*.jar" -File -ErrorAction SilentlyContinue)
-        if ($classFiles.Count -gt 0) {
-            $newestJava = ($javaFiles | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1).LastWriteTimeUtc
-            $newestJar = if ($jarFiles.Count -gt 0) {
-                ($jarFiles | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1).LastWriteTimeUtc
-            } else {
-                [datetime]::MinValue
-            }
-            $latestInput = if ($newestJar -gt $newestJava) { $newestJar } else { $newestJava }
-            $oldestClass = ($classFiles | Sort-Object LastWriteTimeUtc | Select-Object -First 1).LastWriteTimeUtc
-            $allClassPresent = $true
-            foreach ($jf in $javaFiles) {
-                $expectedClass = Join-Path -Path $script:BuildDir -ChildPath ($jf.BaseName + ".class")
-                if (-not (Test-Path -LiteralPath $expectedClass -PathType Leaf)) {
-                    $allClassPresent = $false
-                    break
-                }
-            }
-            if ($allClassPresent -and $oldestClass -ge $latestInput) {
-                Write-AppLog -Message "Skip compile Java (tidak ada perubahan di src\*.java maupun libs\*.jar)." -Level "INFO"
-                return $true
-            }
+        $savedHash = if (Test-Path -LiteralPath $hashFile -PathType Leaf) {
+            (Get-Content -LiteralPath $hashFile -Raw -ErrorAction SilentlyContinue).Trim()
+        } else {
+            ""
+        }
+        if ($classFiles.Count -gt 0 -and $savedHash -eq $currentHash) {
+            Write-AppLog -Message "Skip compile Java (hash src\*.java dan libs\*.jar cocok)." -Level "INFO"
+            return $true
         }
     }
 
@@ -73,13 +67,17 @@ function Compile-TelegramUploaderJava {
 
     $cpString = Get-JavaClasspath
     if ([string]::IsNullOrWhiteSpace($cpString)) {
-        Write-Host "File .jar kosong di $(Join-Path -Path $script:WorkDir -ChildPath 'libs')"
+        Write-Host "File .jar kosong di $libsDir"
         return $false
     }
 
     $sourcePaths = @($javaFiles | ForEach-Object { $_.FullName })
     & javac -encoding UTF-8 -d $script:BuildDir -cp $cpString $sourcePaths
-    return ($LASTEXITCODE -eq 0)
+    if ($LASTEXITCODE -eq 0) {
+        [System.IO.File]::WriteAllText($hashFile, $currentHash, [System.Text.UTF8Encoding]::new($false))
+        return $true
+    }
+    return $false
 }
 
 function Invoke-TelegramUploaderJava {
@@ -90,6 +88,7 @@ function Invoke-TelegramUploaderJava {
 
     Set-Location -LiteralPath $script:WorkDir
     Import-DotEnvToProcess -EnvFilePath $script:EnvFile
+    [System.Environment]::SetEnvironmentVariable("DEVICE_FOLDERS", ($global:DeviceFolderNames -join ";"), "Process")
     $script:HadRetryFailureInSession = $false
     $script:LastRetrySoundUtc = [datetime]::MinValue
 

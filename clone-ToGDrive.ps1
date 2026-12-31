@@ -1,6 +1,6 @@
 param(
-    [string]$SourceDir = "D:\90124310\Documents\Solution\UploadTelegram",
-    [string]$DestDir   = "D:\90124310\Documents\Solution\UploadTelegramGDrive"
+    [string]$SourceDir = $PSScriptRoot,
+    [string]$DestDir   = (Join-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -ChildPath ((Split-Path -Path $PSScriptRoot -Leaf) + "GDrive"))
 )
 
 Set-StrictMode -Version Latest
